@@ -35,6 +35,7 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.RecipeChoice;
 import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -65,9 +66,13 @@ public class Main extends JavaPlugin implements Listener {
 
     private NamespacedKey bowKey;
     private NamespacedKey bowTypeKey;
-    private NamespacedKey bowRecipeKey;
     private NamespacedKey slaveOwnerKey;
     private NamespacedKey slaveTargetKey;
+
+    private NamespacedKey shadowRecipeKey;
+    private NamespacedKey bomberRecipeKey;
+    private NamespacedKey godRecipeKey;
+    private NamespacedKey ultimateGodRecipeKey;
 
     private final Map<UUID, Long> superBoomCooldown = new HashMap<>();
     private final Map<UUID, Long> tntCooldown = new HashMap<>();
@@ -77,15 +82,19 @@ public class Main extends JavaPlugin implements Listener {
     public void onEnable() {
         bowKey = new NamespacedKey(this, "shadow_god_bow");
         bowTypeKey = new NamespacedKey(this, "bow_type");
-        bowRecipeKey = new NamespacedKey(this, "ultimate_god_bow_recipe");
         slaveOwnerKey = new NamespacedKey(this, "slave_owner");
         slaveTargetKey = new NamespacedKey(this, "slave_target");
 
+        shadowRecipeKey = new NamespacedKey(this, "shadow_bow_recipe");
+        bomberRecipeKey = new NamespacedKey(this, "bomber_bow_recipe");
+        godRecipeKey = new NamespacedKey(this, "god_bow_recipe");
+        ultimateGodRecipeKey = new NamespacedKey(this, "ultimate_god_bow_recipe");
+
         Bukkit.getPluginManager().registerEvents(this, this);
-        registerHardRecipe();
+        registerRecipes();
 
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.discoverRecipe(bowRecipeKey);
+            discoverAllRecipes(player);
         }
 
         new BukkitRunnable() {
@@ -112,195 +121,40 @@ public class Main extends JavaPlugin implements Listener {
         getLogger().info("ShadowGodBow enabled!");
     }
 
+    private void discoverAllRecipes(Player player) {
+        player.discoverRecipe(shadowRecipeKey);
+        player.discoverRecipe(bomberRecipeKey);
+        player.discoverRecipe(godRecipeKey);
+        player.discoverRecipe(ultimateGodRecipeKey);
+    }
+
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        event.getPlayer().discoverRecipe(bowRecipeKey);
+        discoverAllRecipes(event.getPlayer());
     }
 
-    private void registerHardRecipe() {
-        if (Bukkit.getRecipe(bowRecipeKey) != null) {
-            Bukkit.removeRecipe(bowRecipeKey);
+    private void removeIfExists(NamespacedKey key) {
+        if (Bukkit.getRecipe(key) != null) {
+            Bukkit.removeRecipe(key);
         }
+    }
 
-        ShapedRecipe recipe = new ShapedRecipe(bowRecipeKey, createBow(TYPE_ULTIMATE_GOD));
-        recipe.shape(
-                "ESE",
-                "CBC",
-                "DHD"
+    private void registerRecipes() {
+        removeIfExists(shadowRecipeKey);
+        removeIfExists(bomberRecipeKey);
+        removeIfExists(godRecipeKey);
+        removeIfExists(ultimateGodRecipeKey);
+
+        // 1. Shadow Bow
+        ShapedRecipe shadowRecipe = new ShapedRecipe(shadowRecipeKey, createBow(TYPE_SHADOW));
+        shadowRecipe.shape(
+                "OGO",
+                "GBG",
+                "NGN"
         );
-        recipe.setIngredient('E', Material.ECHO_SHARD);
-        recipe.setIngredient('S', Material.NETHER_STAR);
-        recipe.setIngredient('C', Material.END_CRYSTAL);
-        recipe.setIngredient('B', Material.BOW);
-        recipe.setIngredient('D', Material.DIAMOND_BLOCK);
-        recipe.setIngredient('H', Material.HEART_OF_THE_SEA);
-        recipe.setCategory(CraftingBookCategory.EQUIPMENT);
-
-        Bukkit.addRecipe(recipe);
-    }
-
-    private Component getBowName(int type) {
-        return switch (type) {
-            case TYPE_BOMBER -> Component.text("Bomber Bow", NamedTextColor.RED, TextDecoration.BOLD);
-            case TYPE_SHADOW -> Component.text("Shadow", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD)
-                    .append(Component.text(" Bow", TextColor.color(0x1A1A1A), TextDecoration.BOLD));
-            case TYPE_GOD -> Component.text("God Bow", NamedTextColor.GOLD, TextDecoration.BOLD);
-            default -> Component.text("Ultimate God Bow", NamedTextColor.WHITE, TextDecoration.BOLD);
-        };
-    }
-
-    private int getCustomModelData(int type) {
-        return switch (type) {
-            case TYPE_BOMBER -> CMD_BOMBER;
-            case TYPE_SHADOW -> CMD_SHADOW;
-            case TYPE_GOD -> CMD_GOD;
-            default -> CMD_ULTIMATE_GOD;
-        };
-    }
-
-    public ItemStack createBow(int type) {
-        ItemStack bow = new ItemStack(Material.BOW);
-        ItemMeta meta = bow.getItemMeta();
-
-        meta.displayName(getBowName(type));
-        meta.lore(List.of(
-                Component.text("Shift + Left Click: Switch Bow Type", NamedTextColor.GRAY),
-                Component.text("Bomber: Charged Creeper + 50 TNT", NamedTextColor.RED),
-                Component.text("Shadow: 5 Slave Wither Skeletons on Hit", NamedTextColor.DARK_PURPLE),
-                Component.text("God: Lightning + Divine Blessing", NamedTextColor.GOLD),
-                Component.text("Ultimate God: Super Boom (100x100x50)", NamedTextColor.WHITE)
-        ));
-        meta.setUnbreakable(true);
-        meta.setCustomModelData(getCustomModelData(type));
-
-        if (type == TYPE_ULTIMATE_GOD) {
-            meta.addEnchant(Enchantment.POWER, 5, true);
-            meta.addEnchant(Enchantment.FLAME, 1, true);
-            meta.addEnchant(Enchantment.INFINITY, 1, true);
-        }
-
-        meta.getPersistentDataContainer().set(bowKey, PersistentDataType.BYTE, (byte) 1);
-        meta.getPersistentDataContainer().set(bowTypeKey, PersistentDataType.INTEGER, type);
-
-        bow.setItemMeta(meta);
-        return bow;
-    }
-
-    private boolean isShadowBow(ItemStack item) {
-        if (item == null || item.getType() != Material.BOW) return false;
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) return false;
-        Byte val = meta.getPersistentDataContainer().get(bowKey, PersistentDataType.BYTE);
-        return val != null && val == 1;
-    }
-
-    private int getBowType(ItemStack item) {
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) return TYPE_ULTIMATE_GOD;
-        return meta.getPersistentDataContainer().getOrDefault(bowTypeKey, PersistentDataType.INTEGER, TYPE_ULTIMATE_GOD);
-    }
-
-    @EventHandler
-    public void onInteract(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
-        ItemStack item = event.getItem();
-        if (!isShadowBow(item)) return;
-
-        int type = getBowType(item);
-
-        if (player.isSneaking() && event.getAction().isLeftClick()) {
-            event.setCancelled(true);
-            int nextType = switch (type) {
-                case TYPE_BOMBER -> TYPE_SHADOW;
-                case TYPE_SHADOW -> TYPE_GOD;
-                case TYPE_GOD -> TYPE_ULTIMATE_GOD;
-                default -> TYPE_BOMBER;
-            };
-            player.getInventory().setItemInMainHand(createBow(nextType));
-        }
-    }
-
-    @EventHandler
-    public void onShoot(EntityShootBowEvent event) {
-        if (!isShadowBow(event.getBow())) return;
-        int type = getBowType(event.getBow());
-        event.getProjectile().getPersistentDataContainer().set(bowKey, PersistentDataType.BYTE, (byte) 1);
-        event.getProjectile().getPersistentDataContainer().set(bowTypeKey, PersistentDataType.INTEGER, type);
-    }
-
-    @EventHandler
-    public void onHit(ProjectileHitEvent event) {
-        if (!event.getEntity().getPersistentDataContainer().has(bowKey, PersistentDataType.BYTE)) return;
-        if (!(event.getEntity().getShooter() instanceof Player player)) return;
-
-        ItemStack bow = player.getInventory().getItemInMainHand();
-        if (!isShadowBow(bow)) return;
-
-        int type = getBowType(bow);
-        Location loc = event.getHitBlock() != null ? event.getHitBlock().getLocation() :
-                (event.getHitEntity() != null ? event.getHitEntity().getLocation() : event.getEntity().getLocation());
-        World world = loc.getWorld();
-        if (world == null) return;
-
-        if (type == TYPE_BOMBER) {
-            world.createExplosion(loc, 4.0F, true);
-            spawnChargedCreeperBlast(world, loc);
-            spawnTntBarrageAbovePlayer(player, 50, 10.0);
-        } else if (type == TYPE_GOD) {
-            world.strikeLightning(loc);
-            applyGodBlessing(player);
-        } else if (type == TYPE_ULTIMATE_GOD) {
-            triggerSuperBoom(player, loc);
-        }
-    }
-
-    private void triggerSuperBoom(Player shooter, Location center) {
-        long now = System.currentTimeMillis();
-        if (now < superBoomCooldown.getOrDefault(shooter.getUniqueId(), 0L)) {
-            long left = (superBoomCooldown.get(shooter.getUniqueId()) - now) / 1000;
-            shooter.sendActionBar(Component.text("Super Boom on cooldown: " + left + "s", NamedTextColor.RED));
-            return;
-        }
-        superBoomCooldown.put(shooter.getUniqueId(), now + SUPER_BOOM_COOLDOWN_MS);
-
-        World world = center.getWorld();
-        if (world == null) return;
-
-        world.strikeLightningEffect(center);
-        world.createExplosion(center, 12.0F, true, true);
-        world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 12, 12, 6, 12, 0.2);
-        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 4.0F, 0.6F);
-
-        // Break armor and pop totems for all players inside 100x100 radius (50 blocks deep)
-        for (Player target : world.getPlayers()) {
-            Location tLoc = target.getLocation();
-            double dx = Math.abs(tLoc.getX() - center.getX());
-            double dz = Math.abs(tLoc.getZ() - center.getZ());
-            double dy = center.getY() - tLoc.getY();
-
-            if (dx <= 50.0 && dz <= 50.0 && dy >= -10.0 && dy <= 50.0) {
-                breakPlayerArmor(target);
-                popTotemOrKill(target, shooter);
-            }
-        }
-
-        // Exact 100x100 radius and 50 blocks deep crater per column
-        final int minX = center.getBlockX() - 50;
-        final int maxX = center.getBlockX() + 50;
-        final int minZ = center.getBlockZ() - 50;
-        final int maxZ = center.getBlockZ() + 50;
-        final int surfaceY = world.getHighestBlockYAt(center.getBlockX(), center.getBlockZ());
-        final int topY = Math.max(center.getBlockY(), surfaceY);
-
-        new BukkitRunnable() {
-            int x = minX;
-
-            @Override
-            public void run() {
-                int slices = 0;
-                while (x <= maxX && slices < 4) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        int columnTop = Math.max(topY, world.getHighestBlockYAt(x, z));
-                        int columnBottom = Math.max(world.getMinHeight(), columnTop - 50);
-                        for
-                        
+        shadowRecipe.setIngredient('O', Material.OBSIDIAN);
+        shadowRecipe.setIngredient('G', Material.ENCHANTED_GOLDEN_APPLE);
+        shadowRecipe.setIngredient('B', Material.BOW);
+        shadowRecipe.setIngredient('N', Material.NETHERITE_BLOCK);
+        shadowRecipe.setCategory(Crafting
+                                 
