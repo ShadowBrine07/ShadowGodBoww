@@ -5,16 +5,11 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
-import org.bukkit.EntityEffect;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
-import org.bukkit.Sound;
 import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
-import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
@@ -22,26 +17,20 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Creeper;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TNTPrimed;
-import org.bukkit.entity.WitherSkeleton;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
-import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
-import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.RecipeChoice;
 import org.bukkit.inventory.ShapedRecipe;
-import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.recipe.CraftingBookCategory;
 import org.bukkit.persistence.PersistentDataType;
@@ -67,8 +56,6 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
 
     private static final int MAX_BOW_LIMIT = 109;
     private static final List<String> BOW_NAMES = List.of("bomber", "shadow", "god", "ultimate");
-
-    private static final long SUPER_BOOM_COOLDOWN_MS = 30000L;
     private static final long TNT_BARRAGE_COOLDOWN_MS = 10000L;
 
     private NamespacedKey bowKey;
@@ -81,8 +68,9 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     private NamespacedKey godRecipeKey;
     private NamespacedKey ultimateGodRecipeKey;
 
+    private SlaveListener slaveListener;
+
     private final Map<Integer, Integer> bowLimits = new HashMap<>();
-    private final Map<UUID, Long> superBoomCooldown = new HashMap<>();
     private final Map<UUID, Long> tntCooldown = new HashMap<>();
     private final Map<UUID, Long> markedUntil = new HashMap<>();
 
@@ -103,7 +91,9 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         bowLimits.put(TYPE_GOD, MAX_BOW_LIMIT);
         bowLimits.put(TYPE_ULTIMATE_GOD, MAX_BOW_LIMIT);
 
+        slaveListener = new SlaveListener(this, slaveOwnerKey, slaveTargetKey, markedUntil);
         Bukkit.getPluginManager().registerEvents(this, this);
+        Bukkit.getPluginManager().registerEvents(slaveListener, this);
         registerRecipes();
 
         PluginCommand godBowCmd = getCommand("godbow");
@@ -132,9 +122,8 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
                         int type = getBowType(item);
                         Component bar = getBowName(type);
 
-                        if (type == TYPE_ULTIMATE_GOD) {
-                            long boomLeft = superBoomCooldown.getOrDefault(player.getUniqueId(), 0L);
-                            long boomSec = boomLeft > current ? (boomLeft - current) / 1000 : 0;
+                        if (type == TYPE_ULTIMATE_GOD && slaveListener != null) {
+                            long boomSec = slaveListener.getRemainingCooldownSeconds(player.getUniqueId(), current);
                             bar = bar.append(Component.text(" | Super Boom CD: " + boomSec + "s", NamedTextColor.RED));
                         }
                         player.sendActionBar(bar);
@@ -203,12 +192,10 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
                 sender.sendMessage(Component.text("Sirf player hi yeh command chala sakta hai.", NamedTextColor.RED));
                 return true;
             }
-
             if (!player.hasPermission("shadowgodbow.admin") && !player.isOp()) {
                 player.sendMessage(Component.text("Permission nahi hai.", NamedTextColor.RED));
                 return true;
             }
-
             if (args.length == 0) {
                 player.sendMessage(Component.text("Usage: /godbow <" + String.join("|", BOW_NAMES) + "> [amount]", NamedTextColor.YELLOW));
                 return true;
@@ -237,8 +224,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
             }
 
             for (int i = 0; i < amount; i++) {
-                ItemStack bow = createBow(type);
-                Map<Integer, ItemStack> leftover = player.getInventory().addItem(bow);
+                Map<Integer, ItemStack> leftover = player.getInventory().addItem(createBow(type));
                 for (ItemStack drop : leftover.values()) {
                     player.getWorld().dropItemNaturally(player.getLocation(), drop);
                 }
@@ -251,42 +237,21 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
             );
             return true;
         }
-
         return false;
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         String cmd = command.getName().toLowerCase(Locale.ROOT);
-
         if (cmd.equals("limit")) {
-            if (args.length == 1) {
-                return List.of("godbow").stream()
-                        .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT)))
-                        .toList();
-            }
-            if (args.length == 2 && args[0].equalsIgnoreCase("godbow")) {
-                String prefix = args[1].toLowerCase(Locale.ROOT);
-                return BOW_NAMES.stream()
-                        .filter(n -> n.startsWith(prefix))
-                        .toList();
-            }
-            if (args.length == 3 && args[0].equalsIgnoreCase("godbow")) {
-                return List.of("1", "2", "5", "10", "50", "109");
-            }
+            if (args.length == 1) return List.of("godbow").stream().filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 2 && args[0].equalsIgnoreCase("godbow")) return BOW_NAMES.stream().filter(n -> n.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 3 && args[0].equalsIgnoreCase("godbow")) return List.of("1", "2", "5", "10", "50", "109");
             return List.of();
         }
-
         if (cmd.equals("godbow")) {
-            if (args.length == 1) {
-                String prefix = args[0].toLowerCase(Locale.ROOT);
-                return BOW_NAMES.stream()
-                        .filter(n -> n.startsWith(prefix))
-                        .toList();
-            }
-            if (args.length == 2) {
-                return List.of("1", "2", "5", "10", "109");
-            }
+            if (args.length == 1) return BOW_NAMES.stream().filter(n -> n.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 2) return List.of("1", "2", "5", "10", "109");
         }
         return List.of();
     }
@@ -304,9 +269,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     }
 
     private void removeIfExists(NamespacedKey key) {
-        if (Bukkit.getRecipe(key) != null) {
-            Bukkit.removeRecipe(key);
-        }
+        if (Bukkit.getRecipe(key) != null) Bukkit.removeRecipe(key);
     }
 
     private void registerRecipes() {
@@ -378,7 +341,6 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     public ItemStack createBow(int type) {
         ItemStack bow = new ItemStack(Material.BOW);
         ItemMeta meta = bow.getItemMeta();
-
         meta.displayName(getBowName(type));
         meta.lore(List.of(
                 Component.text("Shift + Left Click: Switch Bow Type", NamedTextColor.GRAY),
@@ -389,16 +351,13 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         ));
         meta.setUnbreakable(true);
         meta.setCustomModelData(getCustomModelData(type));
-
         if (type == TYPE_ULTIMATE_GOD) {
             meta.addEnchant(Enchantment.POWER, 5, true);
             meta.addEnchant(Enchantment.FLAME, 1, true);
             meta.addEnchant(Enchantment.INFINITY, 1, true);
         }
-
         meta.getPersistentDataContainer().set(bowKey, PersistentDataType.BYTE, (byte) 1);
         meta.getPersistentDataContainer().set(bowTypeKey, PersistentDataType.INTEGER, type);
-
         bow.setItemMeta(meta);
         return bow;
     }
@@ -422,9 +381,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         Player player = event.getPlayer();
         ItemStack item = event.getItem();
         if (!isShadowBow(item)) return;
-
         int type = getBowType(item);
-
         if (player.isSneaking() && event.getAction().isLeftClick()) {
             event.setCancelled(true);
             int nextType = switch (type) {
@@ -449,7 +406,6 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     public void onHit(ProjectileHitEvent event) {
         if (!event.getEntity().getPersistentDataContainer().has(bowKey, PersistentDataType.BYTE)) return;
         if (!(event.getEntity().getShooter() instanceof Player player)) return;
-
         ItemStack bow = player.getInventory().getItemInMainHand();
         if (!isShadowBow(bow)) return;
 
@@ -466,12 +422,76 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         } else if (type == TYPE_GOD) {
             world.strikeLightning(loc);
             applyGodBlessing(player);
-        } else if (type == TYPE_ULTIMATE_GOD) {
-            triggerSuperBoom(player, loc);
+        } else if (type == TYPE_ULTIMATE_GOD && slaveListener != null) {
+            slaveListener.triggerSuperBoom(player, loc);
         }
     }
 
-    private void triggerSuperBoom(Player shooter, Location center) {
+    private void spawnChargedCreeperBlast(World world, Location loc) {
+        Creeper creeper = (Creeper) world.spawnEntity(loc, EntityType.CREEPER);
+        creeper.setPowered(true);
+        creeper.setInvisible(true);
+        creeper.setSilent(true);
+        creeper.explode();
+    }
+
+    private void spawnTntBarrageAbovePlayer(Player player, int count, double heightAbove) {
         long now = System.currentTimeMillis();
-        if (now < superBoomCooldown.getOrDefault(shooter.getUniqueId(), 0L)) {
-            long left = (superBoomCooldown.get(shooter.
+        if (now < tntCooldown.getOrDefault(player.getUniqueId(), 0L)) return;
+        tntCooldown.put(player.getUniqueId(), now + TNT_BARRAGE_COOLDOWN_MS);
+
+        World world = player.getWorld();
+        Location base = player.getLocation().clone().add(0, heightAbove, 0);
+        Random random = new Random();
+        for (int i = 0; i < count; i++) {
+            double offsetX = (random.nextDouble() - 0.5) * 6.0;
+            double offsetZ = (random.nextDouble() - 0.5) * 6.0;
+            Location spawnLoc = base.clone().add(offsetX, (i % 5) * 0.4, offsetZ);
+            TNTPrimed tnt = (TNTPrimed) world.spawnEntity(spawnLoc, EntityType.TNT);
+            tnt.setFuseTicks(40)
+            tnt.setSource(player);
+            tnt.setVelocity(new Vector((random.nextDouble() - 0.5) * 0.35, -0.35, (random.nextDouble() - 0.5) * 0.35));
+        }
+    }
+
+    private void applyGodBlessing(Player player) {
+        player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 120, 1));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 120, 1));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 1));
+        player.getWorld().spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1, 0), 25, 0.6, 0.8, 0.6, 0.05);
+    }
+
+    @EventHandler
+    public void onEntityDamage(EntityDamageByEntityEvent event) {
+        if (event.getDamager() instanceof Arrow arrow && arrow.getPersistentDataContainer().has(bowKey, PersistentDataType.BYTE)) {
+            if (arrow.getShooter() instanceof Player player) {
+                ItemStack bow = player.getInventory().getItemInMainHand();
+                if (!isShadowBow(bow)) return;
+
+                int type = getBowType(bow);
+                if (type == TYPE_SHADOW) {
+                    event.setDamage(event.getDamage() * 1.5);
+                    if (event.getEntity() instanceof LivingEntity living) {
+                        living.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 2));
+                        if (living instanceof Player targetPlayer && slaveListener != null) {
+                            slaveListener.spawnSlaveWitherSkeletons(player, targetPlayer, 5);
+                        }
+                    }
+                    markedUntil.put(event.getEntity().getUniqueId(), System.currentTimeMillis() + 4000L);
+                } else if (type == TYPE_ULTIMATE_GOD) {
+                    event.setDamage(event.getDamage() * 1.75);
+                    if (event.getEntity() instanceof LivingEntity living) {
+                        living.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 2));
+                    }
+                    markedUntil.put(event.getEntity().getUniqueId(), System.currentTimeMillis() + 4000L);
+                } else if (type == TYPE_GOD) {
+                    event.setDamage(event.getDamage() * 1.45);
+                    if (event.getEntity() instanceof LivingEntity living) {
+                        living.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0));
+                    }
+                    applyGodBlessing(player);
+                }
+            }
+        }
+    }
+}
