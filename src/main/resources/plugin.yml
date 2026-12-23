@@ -11,4 +11,17 @@ permissions:
   godbow.admin:
     description: Allows using /godbow
     default: op
+    commands:
+  godbow:
+    description: Give a Shadow God Bow
+    usage: /godbow <bomber|shadow|god|ultimate> [amount]
+    permission: shadowgodbow.admin
+  limit:
+    description: Set max limit for godbow types
+    usage: /limit godbow <bomber|shadow|god|ultimate> <amount>
+    permission: shadowgodbow.admin
+permissions:
+  shadowgodbow.admin:
+    default: op
+    
     
