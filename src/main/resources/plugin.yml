@@ -5,7 +5,7 @@ api-version: '1.21'
 author: ShadowBrine07
 commands:
   godbow:
-    description: Gives the GOD BOW
+    description: Gives The Ultimate God bow in Minecraft you can craft it author -ShadowBrine-
     permission: godbow.admin
 permissions:
   godbow.admin:
