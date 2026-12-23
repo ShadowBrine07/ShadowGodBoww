@@ -10,6 +10,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Arrow;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -248,7 +249,9 @@ public class Main extends JavaPlugin implements Listener {
                 if (type == TYPE_SHADOW || type == TYPE_ULTIMATE_GOD) {
                     double mult = (type == TYPE_ULTIMATE_GOD) ? 1.75 : 1.5;
                     event.setDamage(event.getDamage() * mult);
-                    event.getEntity().addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 2));
+                    if (event.getEntity() instanceof LivingEntity living) {
+                        living.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 2));
+                    }
                     markedUntil.put(event.getEntity().getUniqueId(), System.currentTimeMillis() + 4000L);
                 } else if (type == TYPE_GOD) {
                     event.setDamage(event.getDamage() * 1.35);
