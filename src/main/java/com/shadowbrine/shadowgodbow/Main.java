@@ -15,6 +15,10 @@ import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.Block;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.command.TabCompleter;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Creeper;
@@ -49,7 +53,7 @@ import org.bukkit.util.Vector;
 
 import java.util.*;
 
-public class Main extends JavaPlugin implements Listener {
+public class Main extends JavaPlugin implements Listener, TabCompleter {
 
     public static final int TYPE_BOMBER = 1;
     public static final int TYPE_SHADOW = 2;
@@ -60,6 +64,9 @@ public class Main extends JavaPlugin implements Listener {
     public static final int CMD_SHADOW = 1002;
     public static final int CMD_GOD = 1003;
     public static final int CMD_ULTIMATE_GOD = 1004;
+
+    private static final int MAX_BOW_LIMIT = 109;
+    private static final List<String> BOW_NAMES = List.of("bomber", "shadow", "god", "ultimate");
 
     private static final long SUPER_BOOM_COOLDOWN_MS = 30000L;
     private static final long TNT_BARRAGE_COOLDOWN_MS = 10000L;
@@ -74,6 +81,7 @@ public class Main extends JavaPlugin implements Listener {
     private NamespacedKey godRecipeKey;
     private NamespacedKey ultimateGodRecipeKey;
 
+    private final Map<Integer, Integer> bowLimits = new HashMap<>();
     private final Map<UUID, Long> superBoomCooldown = new HashMap<>();
     private final Map<UUID, Long> tntCooldown = new HashMap<>();
     private final Map<UUID, Long> markedUntil = new HashMap<>();
@@ -90,8 +98,25 @@ public class Main extends JavaPlugin implements Listener {
         godRecipeKey = new NamespacedKey(this, "god_bow_recipe");
         ultimateGodRecipeKey = new NamespacedKey(this, "ultimate_god_bow_recipe");
 
+        bowLimits.put(TYPE_BOMBER, MAX_BOW_LIMIT);
+        bowLimits.put(TYPE_SHADOW, MAX_BOW_LIMIT);
+        bowLimits.put(TYPE_GOD, MAX_BOW_LIMIT);
+        bowLimits.put(TYPE_ULTIMATE_GOD, MAX_BOW_LIMIT);
+
         Bukkit.getPluginManager().registerEvents(this, this);
         registerRecipes();
+
+        PluginCommand godBowCmd = getCommand("godbow");
+        if (godBowCmd != null) {
+            godBowCmd.setExecutor(this);
+            godBowCmd.setTabCompleter(this);
+        }
+
+        PluginCommand limitCmd = getCommand("limit");
+        if (limitCmd != null) {
+            limitCmd.setExecutor(this);
+            limitCmd.setTabCompleter(this);
+        }
 
         for (Player player : Bukkit.getOnlinePlayers()) {
             discoverAllRecipes(player);
@@ -119,6 +144,151 @@ public class Main extends JavaPlugin implements Listener {
         }.runTaskTimer(this, 0L, 20L);
 
         getLogger().info("ShadowGodBow enabled!");
+    }
+
+    private int parseBowType(String name) {
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "bomber" -> TYPE_BOMBER;
+            case "shadow" -> TYPE_SHADOW;
+            case "god" -> TYPE_GOD;
+            case "ultimate", "ultimategod", "ultimate_god" -> TYPE_ULTIMATE_GOD;
+            default -> -1;
+        };
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        String cmd = command.getName().toLowerCase(Locale.ROOT);
+
+        if (cmd.equals("limit")) {
+            if (!sender.hasPermission("shadowgodbow.admin") && !sender.isOp()) {
+                sender.sendMessage(Component.text("Permission nahi hai.", NamedTextColor.RED));
+                return true;
+            }
+            if (args.length < 3 || !args[0].equalsIgnoreCase("godbow")) {
+                sender.sendMessage(Component.text("Usage: /limit godbow <" + String.join("|", BOW_NAMES) + "> <amount>", NamedTextColor.YELLOW));
+                return true;
+            }
+
+            int type = parseBowType(args[1]);
+            if (type == -1) {
+                sender.sendMessage(Component.text("Invalid bow name! Valid: " + String.join(", ", BOW_NAMES), NamedTextColor.RED));
+                return true;
+            }
+
+            int newLimit;
+            try {
+                newLimit = Integer.parseInt(args[2]);
+            } catch (NumberFormatException ex) {
+                sender.sendMessage(Component.text("Amount number mein daalo (1 se upar).", NamedTextColor.RED));
+                return true;
+            }
+
+            if (newLimit < 1) {
+                sender.sendMessage(Component.text("Limit kam se kam 1 honi chahiye!", NamedTextColor.RED));
+                return true;
+            }
+
+            bowLimits.put(type, newLimit);
+            sender.sendMessage(
+                    Component.text("Limit set: ", NamedTextColor.GREEN)
+                            .append(getBowName(type))
+                            .append(Component.text(" -> max " + newLimit, NamedTextColor.WHITE))
+            );
+            return true;
+        }
+
+        if (cmd.equals("godbow")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(Component.text("Sirf player hi yeh command chala sakta hai.", NamedTextColor.RED));
+                return true;
+            }
+
+            if (!player.hasPermission("shadowgodbow.admin") && !player.isOp()) {
+                player.sendMessage(Component.text("Permission nahi hai.", NamedTextColor.RED));
+                return true;
+            }
+
+            if (args.length == 0) {
+                player.sendMessage(Component.text("Usage: /godbow <" + String.join("|", BOW_NAMES) + "> [amount]", NamedTextColor.YELLOW));
+                return true;
+            }
+
+            int type = parseBowType(args[0]);
+            if (type == -1) {
+                player.sendMessage(Component.text("Invalid bow name! Valid: " + String.join(", ", BOW_NAMES), NamedTextColor.RED));
+                return true;
+            }
+
+            int maxAllowed = bowLimits.getOrDefault(type, MAX_BOW_LIMIT);
+            int amount = 1;
+            if (args.length >= 2) {
+                try {
+                    amount = Integer.parseInt(args[1]);
+                } catch (NumberFormatException ex) {
+                    player.sendMessage(Component.text("Amount number mein daalo (1-" + maxAllowed + ").", NamedTextColor.RED));
+                    return true;
+                }
+            }
+
+            if (amount < 1 || amount > maxAllowed) {
+                player.sendMessage(Component.text("Limit exceeded! Max allowed for this bow: " + maxAllowed, NamedTextColor.RED));
+                return true;
+            }
+
+            for (int i = 0; i < amount; i++) {
+                ItemStack bow = createBow(type);
+                Map<Integer, ItemStack> leftover = player.getInventory().addItem(bow);
+                for (ItemStack drop : leftover.values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                }
+            }
+
+            player.sendMessage(
+                    Component.text("Mila: ", NamedTextColor.GREEN)
+                            .append(getBowName(type))
+                            .append(Component.text(" x" + amount + " (Max limit: " + maxAllowed + ")", NamedTextColor.GRAY))
+            );
+            return true;
+        }
+
+        return false;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        String cmd = command.getName().toLowerCase(Locale.ROOT);
+
+        if (cmd.equals("limit")) {
+            if (args.length == 1) {
+                return List.of("godbow").stream()
+                        .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT)))
+                        .toList();
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("godbow")) {
+                String prefix = args[1].toLowerCase(Locale.ROOT);
+                return BOW_NAMES.stream()
+                        .filter(n -> n.startsWith(prefix))
+                        .toList();
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("godbow")) {
+                return List.of("1", "2", "5", "10", "50", "109");
+            }
+            return List.of();
+        }
+
+        if (cmd.equals("godbow")) {
+            if (args.length == 1) {
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                return BOW_NAMES.stream()
+                        .filter(n -> n.startsWith(prefix))
+                        .toList();
+            }
+            if (args.length == 2) {
+                return List.of("1", "2", "5", "10", "109");
+            }
+        }
+        return List.of();
     }
 
     private void discoverAllRecipes(Player player) {
@@ -304,159 +474,4 @@ public class Main extends JavaPlugin implements Listener {
     private void triggerSuperBoom(Player shooter, Location center) {
         long now = System.currentTimeMillis();
         if (now < superBoomCooldown.getOrDefault(shooter.getUniqueId(), 0L)) {
-            long left = (superBoomCooldown.get(shooter.getUniqueId()) - now) / 1000;
-            shooter.sendActionBar(Component.text("Super Boom on cooldown: " + left + "s", NamedTextColor.RED));
-            return;
-        }
-        superBoomCooldown.put(shooter.getUniqueId(), now + SUPER_BOOM_COOLDOWN_MS);
-
-        World world = center.getWorld();
-        if (world == null) return;
-
-        world.strikeLightningEffect(center);
-        world.createExplosion(center, 12.0F, true, true);
-        world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 12, 12, 6, 12, 0.2);
-        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 4.0F, 0.6F);
-
-        for (Player target : world.getPlayers()) {
-            Location tLoc = target.getLocation();
-            double dx = Math.abs(tLoc.getX() - center.getX());
-            double dz = Math.abs(tLoc.getZ() - center.getZ());
-            double dy = center.getY() - tLoc.getY();
-
-            if (dx <= 50.0 && dz <= 50.0 && dy >= -10.0 && dy <= 50.0) {
-                breakPlayerArmor(target);
-                popTotemOrKill(target, shooter);
-            }
-        }
-
-        final int minX = center.getBlockX() - 50;
-        final int maxX = center.getBlockX() + 50;
-        final int minZ = center.getBlockZ() - 50;
-        final int maxZ = center.getBlockZ() + 50;
-        final int surfaceY = world.getHighestBlockYAt(center.getBlockX(), center.getBlockZ());
-        final int topY = Math.max(center.getBlockY(), surfaceY);
-
-        new BukkitRunnable() {
-            int x = minX;
-
-            @Override
-            public void run() {
-                int slices = 0;
-                while (x <= maxX && slices < 4) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        int columnTop = Math.max(topY, world.getHighestBlockYAt(x, z));
-                        int columnBottom = Math.max(world.getMinHeight(), columnTop - 50);
-                        for (int y = columnTop; y >= columnBottom; y--) {
-                            Block b = world.getBlockAt(x, y, z);
-                            Material mat = b.getType();
-                            if (mat != Material.AIR && mat != Material.BEDROCK && mat != Material.BARRIER) {
-                                b.setType(Material.AIR, false);
-                            }
-                        }
-                    }
-                    x++;
-                    slices++;
-                }
-                if (x > maxX) {
-                    cancel();
-                }
-            }
-        }.runTaskTimer(this, 1L, 1L);
-    }
-
-    private void breakPlayerArmor(Player player) {
-        ItemStack[] armor = player.getInventory().getArmorContents();
-        for (int i = 0; i < armor.length; i++) {
-            ItemStack piece = armor[i];
-            if (piece != null && piece.getType() != Material.AIR) {
-                ItemMeta meta = piece.getItemMeta();
-                if (meta instanceof Damageable damageable) {
-                    damageable.setDamage(piece.getType().getMaxDurability());
-                    piece.setItemMeta(meta);
-                }
-                armor[i] = null;
-            }
-        }
-        player.getInventory().setArmorContents(armor);
-    }
-
-    private void popTotemOrKill(Player target, Player damager) {
-        boolean hasTotemMain = target.getInventory().getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING;
-        boolean hasTotemOff = target.getInventory().getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING;
-
-        if (hasTotemMain) {
-            ItemStack main = target.getInventory().getItemInMainHand();
-            main.setAmount(main.getAmount() - 1);
-            target.playEffect(EntityEffect.TOTEM_RESURRECT);
-            target.setHealth(Math.min(target.getMaxHealth(), 4.0));
-        } else if (hasTotemOff) {
-            ItemStack off = target.getInventory().getItemInOffHand();
-            off.setAmount(off.getAmount() - 1);
-            target.playEffect(EntityEffect.TOTEM_RESURRECT);
-            target.setHealth(Math.min(target.getMaxHealth(), 4.0));
-        } else {
-            target.damage(9999.0, damager);
-        }
-    }
-
-    private void spawnChargedCreeperBlast(World world, Location loc) {
-        Creeper creeper = (Creeper) world.spawnEntity(loc, EntityType.CREEPER);
-        creeper.setPowered(true);
-        creeper.setInvisible(true);
-        creeper.setSilent(true);
-        creeper.explode();
-    }
-
-    private void spawnTntBarrageAbovePlayer(Player player, int count, double heightAbove) {
-        long now = System.currentTimeMillis();
-        if (now < tntCooldown.getOrDefault(player.getUniqueId(), 0L)) return;
-        tntCooldown.put(player.getUniqueId(), now + TNT_BARRAGE_COOLDOWN_MS);
-
-        World world = player.getWorld();
-        Location base = player.getLocation().clone().add(0, heightAbove, 0);
-        Random random = new Random();
-
-        for (int i = 0; i < count; i++) {
-            double offsetX = (random.nextDouble() - 0.5) * 6.0;
-            double offsetZ = (random.nextDouble() - 0.5) * 6.0;
-            Location spawnLoc = base.clone().add(offsetX, (i % 5) * 0.4, offsetZ);
-
-            TNTPrimed tnt = (TNTPrimed) world.spawnEntity(spawnLoc, EntityType.TNT);
-            tnt.setFuseTicks(40);
-            tnt.setSource(player);
-            tnt.setVelocity(new Vector(
-                    (random.nextDouble() - 0.5) * 0.35,
-                    -0.35,
-                    (random.nextDouble() - 0.5) * 0.35
-            ));
-        }
-    }
-
-    private void applyGodBlessing(Player player) {
-        player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 120, 1));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 120, 1));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 1));
-        player.getWorld().spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1, 0), 25, 0.6, 0.8, 0.6, 0.05);
-    }
-
-    @EventHandler
-    public void onEntityDamage(EntityDamageByEntityEvent event) {
-        if (event.getDamager() instanceof WitherSkeleton skeleton) {
-            String targetUuid = skeleton.getPersistentDataContainer().get(slaveTargetKey, PersistentDataType.STRING);
-            if (targetUuid != null) {
-                if (!event.getEntity().getUniqueId().toString().equals(targetUuid)) {
-                    event.setCancelled(true);
-                    return;
-                }
-                event.setDamage(10.0);
-                return;
-            }
-        }
-
-        if (event.getDamager() instanceof Arrow arrow && arrow.getPersistentDataContainer().has(bowKey, PersistentDataType.BYTE)) {
-            if (arrow.getShooter() instanceof Player player) {
-                ItemStack bow = player.getInventory().getItemInMainHand();
-                if (!isShadowBow(bow)) return;
-
-                int type = getB
+            long left = (superBoomCooldown.get(shooter.
