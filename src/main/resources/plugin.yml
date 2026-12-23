@@ -1,0 +1,14 @@
+name: ShadowGodBow
+version: 1.0
+main: com.shadowbrine.shadowgodbow.Main
+api-version: '1.21'
+author: ShadowBrine07
+commands:
+  godbow:
+    description: Gives the GOD BOW
+    permission: godbow.admin
+permissions:
+  godbow.admin:
+    description: Allows using /godbow
+    default: op
+    
