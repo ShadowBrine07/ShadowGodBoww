@@ -8,7 +8,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -70,7 +69,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     private NamespacedKey godRecipeKey;
     private NamespacedKey ultimateGodRecipeKey;
 
-    private FlareListener flareListener;
+    private SlaveListener slaveListener;
 
     private final Map<Integer, Integer> bowLimits = new HashMap<>();
     private final Map<UUID, Long> tntCooldown = new HashMap<>();
@@ -93,9 +92,10 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         bowLimits.put(TYPE_GOD, MAX_BOW_LIMIT);
         bowLimits.put(TYPE_ULTIMATE_GOD, MAX_BOW_LIMIT);
 
-        flareListener = new FlareListener(this, bowKey, bowTypeKey, slaveOwnerKey, slaveTargetKey, markedUntil);
+        slaveListener = new SlaveListener(this, bowKey, bowTypeKey, slaveOwnerKey, slaveTargetKey, markedUntil);
         Bukkit.getPluginManager().registerEvents(this, this);
-        Bukkit.getPluginManager().registerEvents(flareListener, this);
+        Bukkit.getPluginManager().registerEvents(slaveListener, this);
+        Bukkit.getPluginManager().registerEvents(new AutoBowListener(this), this);
         registerRecipes();
 
         PluginCommand godBowCmd = getCommand("godbow");
@@ -123,8 +123,8 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
                     if (isShadowBow(item)) {
                         int type = getBowType(item);
                         Component bar = getBowName(type);
-                        if (type == TYPE_ULTIMATE_GOD && flareListener != null) {
-                            long boomSec = flareListener.getRemainingCooldownSeconds(player.getUniqueId(), current);
+                        if (type == TYPE_ULTIMATE_GOD && slaveListener != null) {
+                            long boomSec = slaveListener.getRemainingCooldownSeconds(player.getUniqueId(), current);
                             bar = bar.append(Component.text(" | Super Boom CD: " + boomSec + "s", NamedTextColor.RED));
                         }
                         player.sendActionBar(bar);
@@ -402,11 +402,11 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
             world.createExplosion(loc, 4.0F, true);
             spawnChargedCreeperBlast(world, loc);
             spawnTntBarrageAbovePlayer(player, 50, 10.0);
-        } else if (type == TYPE_GOD && flareListener != null) {
+        } else if (type == TYPE_GOD && slaveListener != null) {
             world.strikeLightning(loc);
-            flareListener.applyGodBlessing(player);
-        } else if (type == TYPE_ULTIMATE_GOD && flareListener != null) {
-            flareListener.triggerSuperBoom(player, loc);
+            slaveListener.applyGodBlessing(player);
+        } else if (type == TYPE_ULTIMATE_GOD && slaveListener != null) {
+            slaveListener.triggerSuperBoom(player, loc);
         }
     }
 
