@@ -28,18 +28,20 @@ public class AutoBowListener implements Listener {
 
     public AutoBowListener(Main plugin) {
         this.plugin = plugin;
-        // Single calm HUD task (prevents Auto Bow vs Super Boom flickering)
         this.hudTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 ItemStack hand = player.getInventory().getItemInMainHand();
-                if (!plugin.isUltimateBow(hand)) continue;
-
-                String mode = plugin.getUltimateMode(hand);
-                boolean autoOn = autoBowEnabled.contains(player.getUniqueId());
-                if ("AUTO_BOW".equals(mode) && autoOn) {
-                    player.sendActionBar(ChatColor.WHITE + "ULTIMATE: AUTO BOW [ON]");
-                } else {
-                    player.sendActionBar(ChatColor.WHITE + "ULTIMATE: SUPER BOOM");
+                if (plugin.isUltimateBow(hand)) {
+                    String mode = plugin.getUltimateMode(hand);
+                    boolean autoOn = autoBowEnabled.contains(player.getUniqueId());
+                    if (Main.ULTIMATE_MODE_AUTO_BOW.equals(mode) && autoOn) {
+                        player.sendActionBar(ChatColor.WHITE + "ULTIMATE: AUTO BOW [ON]");
+                    } else {
+                        player.sendActionBar(ChatColor.WHITE + "ULTIMATE: SUPER BOOM");
+                    }
+                } else if (plugin.isCosmicBow(hand)) {
+                    String mode = plugin.getCosmicMode(hand);
+                    player.sendActionBar(ChatColor.AQUA + "COSMIC MODE: " + ChatColor.WHITE + mode);
                 }
             }
         }, 20L, 20L);
@@ -65,7 +67,7 @@ public class AutoBowListener implements Listener {
             autoBowEnabled.remove(id);
             player.sendActionBar(ChatColor.WHITE + "ULTIMATE: AUTO BOW [OFF]");
         } else {
-            plugin.setUltimateMode(main, "AUTO_BOW");
+            plugin.setUltimateMode(main, Main.ULTIMATE_MODE_AUTO_BOW);
             autoBowEnabled.add(id);
             player.sendActionBar(ChatColor.WHITE + "ULTIMATE: AUTO BOW [ON]");
         }
@@ -90,7 +92,6 @@ public class AutoBowListener implements Listener {
         Arrow arrow = player.launchProjectile(Arrow.class);
         arrow.setVelocity(player.getLocation().getDirection().multiply(2.8));
         arrow.setCritical(true);
-        // Tag arrow so Super Boom ignores it
         arrow.getPersistentDataContainer().set(plugin.getAutoBowArrowKey(), PersistentDataType.BYTE, (byte) 1);
     }
 }
