@@ -54,7 +54,7 @@ public class Main extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
-        initConfigSafely();
+        setupConfigDefaults();
 
         bowTypeKey = new NamespacedKey(this, "bow_type");
         bowModeKey = new NamespacedKey(this, "bow_mode");
@@ -79,20 +79,13 @@ public class Main extends JavaPlugin implements Listener {
         }
     }
 
-    private void initConfigSafely() {
-        try {
-            if (getResource("config.yml") != null) {
-                saveDefaultConfig();
-            }
-        } catch (IllegalArgumentException ignored) {
-        }
-
+    private void setupConfigDefaults() {
         FileConfiguration cfg = getConfig();
-        cfg.addDefault("limits.bomber", -1);
-        cfg.addDefault("limits.shadow", -1);
-        cfg.addDefault("limits.god", -1);
-        cfg.addDefault("limits.ultimate", -1);
-        cfg.addDefault("limits.cosmic", -1);
+        cfg.addDefault("limits." + TYPE_BOMBER, -1);
+        cfg.addDefault("limits." + TYPE_SHADOW, -1);
+        cfg.addDefault("limits." + TYPE_GOD, -1);
+        cfg.addDefault("limits." + TYPE_ULTIMATE, -1);
+        cfg.addDefault("limits." + TYPE_COSMIC, -1);
         cfg.options().copyDefaults(true);
         saveConfig();
     }
@@ -270,7 +263,11 @@ public class Main extends JavaPlugin implements Listener {
         recipe.shape("MES", "DBP", "SEM");
 
         Material maceMat = Material.matchMaterial("MACE");
-        recipe.setIngredient('M', maceMat != null ? maceMat : Material.NETHERITE_INGOT);
+        if (maceMat != null) {
+            recipe.setIngredient('M', maceMat);
+        } else {
+            recipe.setIngredient('M', Material.NETHERITE_INGOT);
+        }
         recipe.setIngredient('E', Material.ELYTRA);
         recipe.setIngredient('S', Material.NETHER_STAR);
         recipe.setIngredient('D', Material.DRAGON_HEAD);
@@ -322,5 +319,81 @@ public class Main extends JavaPlugin implements Listener {
         if (owned + result.getAmount() > limit) {
             event.getInventory().setResult(null);
             long now = System.currentTimeMillis();
-            if (now - last
-            
+            if (now - lastCraftNotice.getOrDefault(player.getUniqueId(), 0L) > 2500L) {
+                lastCraftNotice.put(player.getUniqueId(), now);
+                player.sendMessage(ChatColor.RED + "You reached the max limit (" + limit + ") for " + type + " bow!");
+            }
+        }
+    }
+
+    @EventHandler
+    public void onCraft(CraftItemEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        ItemStack result = event.getRecipe().getResult();
+        String type = getBowType(result);
+        if (type == null) return;
+
+        int limit = maxLimits.getOrDefault(type, -1);
+        if (limit < 0) return;
+
+        int owned = countOwnedBows(player, type);
+        if (owned + result.getAmount() > limit) {
+            event.setCancelled(true);
+            player.sendMessage(ChatColor.RED + "Craft blocked: max limit for " + type + " bow is " + limit + ".");
+        }
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (!sender.hasPermission("shadowgodbow.admin")) {
+            sender.sendMessage(ChatColor.RED + "No permission.");
+            return true;
+        }
+
+        if (cmd.getName().equalsIgnoreCase("godbow")) {
+            if (args.length < 1) {
+                sender.sendMessage(ChatColor.YELLOW + "Usage: /godbow <bomber|shadow|god|ultimate|cosmic> [amount]");
+                return true;
+            }
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(ChatColor.RED + "Players only.");
+                return true;
+            }
+            String type = args[0].toLowerCase();
+            int amount = 1;
+            if (args.length >= 2) {
+                try {
+                    amount = Math.max(1, Math.min(64, Integer.parseInt(args[1])));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            player.getInventory().addItem(createBow(type, amount));
+            player.sendMessage(ChatColor.GREEN + "Given " + amount + "x " + type + " bow.");
+            return true;
+        }
+
+        if (cmd.getName().equalsIgnoreCase("limit")) {
+            if (args.length < 4 || !args[0].equalsIgnoreCase("godbow")) {
+                sender.sendMessage(ChatColor.YELLOW + "Usage: /limit godbow <bomber|shadow|god|ultimate|cosmic> <amount|-1>");
+                return true;
+            }
+            String type = args[1].toLowerCase();
+            if (!maxLimits.containsKey(type)) {
+                sender.sendMessage(ChatColor.RED + "Unknown bow type: " + type);
+                return true;
+            }
+            int limit;
+            try {
+                limit = Integer.parseInt(args[3]);
+            } catch (NumberFormatException e) {
+                sender.sendMessage(ChatColor.RED + "Invalid number.");
+                return true;
+            }
+            maxLimits.put(type, limit);
+            saveLimitsToConfig();
+            sender.sendMessage(ChatColor.GREEN + "Set max craft limit for " + type + " to " + limit + ".");
+            return true;
+        }
+        return false;
+    }
+}
