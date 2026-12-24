@@ -15,6 +15,7 @@ import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.RecipeChoice;
 import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -33,6 +34,13 @@ public class Main extends JavaPlugin implements Listener {
     public static final String TYPE_SHADOW = "shadow";
     public static final String TYPE_GOD = "god";
     public static final String TYPE_ULTIMATE = "ultimate";
+    public static final String TYPE_COSMIC = "cosmic";
+
+    public static final String ULTIMATE_MODE_SUPER_BOOM = "SUPER_BOOM";
+    public static final String ULTIMATE_MODE_AUTO_BOW = "AUTO_BOW";
+
+    public static final String COSMIC_MODE_DOMAIN = "DOMAIN_BURST";
+    public static final String COSMIC_MODE_UNIVERSAL = "UNIVERSAL";
 
     private NamespacedKey bowTypeKey;
     private NamespacedKey bowModeKey;
@@ -46,7 +54,8 @@ public class Main extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
+        initConfigSafely();
+
         bowTypeKey = new NamespacedKey(this, "bow_type");
         bowModeKey = new NamespacedKey(this, "bow_mode");
         autoBowArrowKey = new NamespacedKey(this, "auto_bow_arrow");
@@ -70,10 +79,28 @@ public class Main extends JavaPlugin implements Listener {
         }
     }
 
+    private void initConfigSafely() {
+        try {
+            if (getResource("config.yml") != null) {
+                saveDefaultConfig();
+            }
+        } catch (IllegalArgumentException ignored) {
+        }
+
+        FileConfiguration cfg = getConfig();
+        cfg.addDefault("limits.bomber", -1);
+        cfg.addDefault("limits.shadow", -1);
+        cfg.addDefault("limits.god", -1);
+        cfg.addDefault("limits.ultimate", -1);
+        cfg.addDefault("limits.cosmic", -1);
+        cfg.options().copyDefaults(true);
+        saveConfig();
+    }
+
     private void loadLimitsFromConfig() {
         FileConfiguration cfg = getConfig();
-        for (String type : Arrays.asList(TYPE_BOMBER, TYPE_SHADOW, TYPE_GOD, TYPE_ULTIMATE)) {
-            int val = cfg.getInt("limits." + type, -1); // -1 = unlimited
+        for (String type : Arrays.asList(TYPE_BOMBER, TYPE_SHADOW, TYPE_GOD, TYPE_ULTIMATE, TYPE_COSMIC)) {
+            int val = cfg.getInt("limits." + type, -1);
             maxLimits.put(type, val);
         }
     }
@@ -107,16 +134,34 @@ public class Main extends JavaPlugin implements Listener {
         return TYPE_ULTIMATE.equals(getBowType(item));
     }
 
+    public boolean isCosmicBow(ItemStack item) {
+        return TYPE_COSMIC.equals(getBowType(item));
+    }
+
     public String getUltimateMode(ItemStack item) {
-        if (!isUltimateBow(item)) return "SUPER_BOOM";
+        if (!isUltimateBow(item)) return ULTIMATE_MODE_SUPER_BOOM;
         String mode = item.getItemMeta().getPersistentDataContainer().get(bowModeKey, PersistentDataType.STRING);
-        return ("AUTO_BOW".equalsIgnoreCase(mode)) ? "AUTO_BOW" : "SUPER_BOOM";
+        return ULTIMATE_MODE_AUTO_BOW.equalsIgnoreCase(mode) ? ULTIMATE_MODE_AUTO_BOW : ULTIMATE_MODE_SUPER_BOOM;
     }
 
     public void setUltimateMode(ItemStack item, String mode) {
         if (!isUltimateBow(item)) return;
         ItemMeta meta = item.getItemMeta();
-        String normalized = "AUTO_BOW".equalsIgnoreCase(mode) ? "AUTO_BOW" : "SUPER_BOOM";
+        String normalized = ULTIMATE_MODE_AUTO_BOW.equalsIgnoreCase(mode) ? ULTIMATE_MODE_AUTO_BOW : ULTIMATE_MODE_SUPER_BOOM;
+        meta.getPersistentDataContainer().set(bowModeKey, PersistentDataType.STRING, normalized);
+        item.setItemMeta(meta);
+    }
+
+    public String getCosmicMode(ItemStack item) {
+        if (!isCosmicBow(item)) return COSMIC_MODE_DOMAIN;
+        String mode = item.getItemMeta().getPersistentDataContainer().get(bowModeKey, PersistentDataType.STRING);
+        return COSMIC_MODE_UNIVERSAL.equalsIgnoreCase(mode) ? COSMIC_MODE_UNIVERSAL : COSMIC_MODE_DOMAIN;
+    }
+
+    public void setCosmicMode(ItemStack item, String mode) {
+        if (!isCosmicBow(item)) return;
+        ItemMeta meta = item.getItemMeta();
+        String normalized = COSMIC_MODE_UNIVERSAL.equalsIgnoreCase(mode) ? COSMIC_MODE_UNIVERSAL : COSMIC_MODE_DOMAIN;
         meta.getPersistentDataContainer().set(bowModeKey, PersistentDataType.STRING, normalized);
         item.setItemMeta(meta);
     }
@@ -155,7 +200,20 @@ public class Main extends JavaPlugin implements Listener {
                 lore.add(ChatColor.LIGHT_PURPLE + "Toggle Auto Bow: " + ChatColor.WHITE + "Sneak + F");
                 lore.add(ChatColor.LIGHT_PURPLE + "Fire Auto Bow: " + ChatColor.WHITE + "Sneak + Right Click");
                 lore.add(ChatColor.LIGHT_PURPLE + "Super Boom: " + ChatColor.WHITE + "Normal Shot (5m Cooldown)");
-                meta.getPersistentDataContainer().set(bowModeKey, PersistentDataType.STRING, "SUPER_BOOM");
+                meta.getPersistentDataContainer().set(bowModeKey, PersistentDataType.STRING, ULTIMATE_MODE_SUPER_BOOM);
+            }
+            case TYPE_COSMIC -> {
+                meta.setDisplayName(ChatColor.AQUA + "" + ChatColor.BOLD + "Cosmic Bow");
+                meta.addEnchant(Enchantment.POWER, 8, true);
+                meta.addEnchant(Enchantment.INFINITY, 1, true);
+                meta.addEnchant(Enchantment.UNBREAKING, 6, true);
+                meta.addEnchant(Enchantment.FLAME, 2, true);
+                lore.add(ChatColor.GRAY + "Tier: " + ChatColor.AQUA + "Cosmic (Supreme)");
+                lore.add(ChatColor.AQUA + "Switch Cycle: " + ChatColor.WHITE + "Sneak + Left Click (Domain / Universal)");
+                lore.add(ChatColor.AQUA + "Ability 1 (50x50 Domain): " + ChatColor.WHITE + "Sneak + F (Damages all except owner)");
+                lore.add(ChatColor.AQUA + "Ability 2 (Astral Singularity): " + ChatColor.WHITE + "Arrow Hit (Pull + Heavy Burst)");
+                lore.add(ChatColor.AQUA + "Ability 3 (Universal Power): " + ChatColor.WHITE + "Universal Mode = All Bow Powers");
+                meta.getPersistentDataContainer().set(bowModeKey, PersistentDataType.STRING, COSMIC_MODE_DOMAIN);
             }
             default -> {
                 normalized = TYPE_BOMBER;
@@ -179,7 +237,8 @@ public class Main extends JavaPlugin implements Listener {
         registerBowRecipe("bomber_bow_recipe", TYPE_BOMBER, Material.TNT);
         registerBowRecipe("shadow_bow_recipe", TYPE_SHADOW, Material.WITHER_SKELETON_SKULL);
         registerBowRecipe("god_bow_recipe", TYPE_GOD, Material.NETHER_STAR);
-        registerBowRecipe("ultimate_bow_recipe", TYPE_ULTIMATE, Material.END_CRYSTAL);
+        registerUltimateRecipe();
+        registerCosmicRecipe();
     }
 
     private void registerBowRecipe(String keyName, String type, Material core) {
@@ -192,13 +251,47 @@ public class Main extends JavaPlugin implements Listener {
         Bukkit.addRecipe(recipe);
     }
 
+    private void registerUltimateRecipe() {
+        NamespacedKey key = new NamespacedKey(this, "ultimate_bow_recipe");
+        Bukkit.removeRecipe(key);
+        ShapedRecipe recipe = new ShapedRecipe(key, createBow(TYPE_ULTIMATE, 1));
+        recipe.shape(" E ", "CBC", " E ");
+        recipe.setIngredient('E', Material.END_CRYSTAL);
+        recipe.setIngredient('C', Material.NETHER_STAR);
+        recipe.setIngredient('B', new RecipeChoice.ExactChoice(createBow(TYPE_GOD, 1)));
+        Bukkit.addRecipe(recipe);
+    }
+
+    private void registerCosmicRecipe() {
+        NamespacedKey key = new NamespacedKey(this, "cosmic_bow_recipe");
+        Bukkit.removeRecipe(key);
+
+        ShapedRecipe recipe = new ShapedRecipe(key, createBow(TYPE_COSMIC, 1));
+        recipe.shape("MES", "DBP", "SEM");
+
+        Material maceMat = Material.matchMaterial("MACE");
+        recipe.setIngredient('M', maceMat != null ? maceMat : Material.NETHERITE_INGOT);
+        recipe.setIngredient('E', Material.ELYTRA);
+        recipe.setIngredient('S', Material.NETHER_STAR);
+        recipe.setIngredient('D', Material.DRAGON_HEAD);
+        recipe.setIngredient('P', Material.POTION);
+        recipe.setIngredient('B', new RecipeChoice.ExactChoice(createBow(TYPE_ULTIMATE, 1)));
+
+        Bukkit.addRecipe(recipe);
+    }
+
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player p = event.getPlayer();
-        p.discoverRecipe(new NamespacedKey(this, "bomber_bow_recipe"));
-        p.discoverRecipe(new NamespacedKey(this, "shadow_bow_recipe"));
-        p.discoverRecipe(new NamespacedKey(this, "god_bow_recipe"));
-        p.discoverRecipe(new NamespacedKey(this, "ultimate_bow_recipe"));
+        for (String r : Arrays.asList(
+                "bomber_bow_recipe",
+                "shadow_bow_recipe",
+                "god_bow_recipe",
+                "ultimate_bow_recipe",
+                "cosmic_bow_recipe"
+        )) {
+            p.discoverRecipe(new NamespacedKey(this, r));
+        }
     }
 
     private int countOwnedBows(Player player, String type) {
@@ -229,81 +322,5 @@ public class Main extends JavaPlugin implements Listener {
         if (owned + result.getAmount() > limit) {
             event.getInventory().setResult(null);
             long now = System.currentTimeMillis();
-            if (now - lastCraftNotice.getOrDefault(player.getUniqueId(), 0L) > 2500L) {
-                lastCraftNotice.put(player.getUniqueId(), now);
-                player.sendMessage(ChatColor.RED + "You reached the max limit (" + limit + ") for " + type + " bow!");
-            }
-        }
-    }
-
-    @EventHandler
-    public void onCraft(CraftItemEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        ItemStack result = event.getRecipe().getResult();
-        String type = getBowType(result);
-        if (type == null) return;
-
-        int limit = maxLimits.getOrDefault(type, -1);
-        if (limit < 0) return;
-
-        int owned = countOwnedBows(player, type);
-        if (owned + result.getAmount() > limit) {
-            event.setCancelled(true);
-            player.sendMessage(ChatColor.RED + "Craft blocked: max limit for " + type + " bow is " + limit + ".");
-        }
-    }
-
-    @Override
-    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-        if (!sender.hasPermission("shadowgodbow.admin")) {
-            sender.sendMessage(ChatColor.RED + "No permission.");
-            return true;
-        }
-
-        if (cmd.getName().equalsIgnoreCase("godbow")) {
-            if (args.length < 1) {
-                sender.sendMessage(ChatColor.YELLOW + "Usage: /godbow <bomber|shadow|god|ultimate> [amount]");
-                return true;
-            }
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(ChatColor.RED + "Players only.");
-                return true;
-            }
-            String type = args[0].toLowerCase();
-            int amount = 1;
-            if (args.length >= 2) {
-                try {
-                    amount = Math.max(1, Math.min(64, Integer.parseInt(args[1])));
-                } catch (NumberFormatException ignored) {
-                }
-            }
-            player.getInventory().addItem(createBow(type, amount));
-            player.sendMessage(ChatColor.GREEN + "Given " + amount + "x " + type + " bow.");
-            return true;
-        }
-
-        if (cmd.getName().equalsIgnoreCase("limit")) {
-            if (args.length < 4 || !args[0].equalsIgnoreCase("godbow")) {
-                sender.sendMessage(ChatColor.YELLOW + "Usage: /limit godbow <bomber|shadow|god|ultimate> <amount|-1>");
-                return true;
-            }
-            String type = args[1].toLowerCase();
-            if (!maxLimits.containsKey(type)) {
-                sender.sendMessage(ChatColor.RED + "Unknown bow type: " + type);
-                return true;
-            }
-            int limit;
-            try {
-                limit = Integer.parseInt(args[3]);
-            } catch (NumberFormatException e) {
-                sender.sendMessage(ChatColor.RED + "Invalid number.");
-                return true;
-            }
-            maxLimits.put(type, limit);
-            saveLimitsToConfig();
-            sender.sendMessage(ChatColor.GREEN + "Set max craft limit for " + type + " to " + limit + ".");
-            return true;
-        }
-        return false;
-    }
-}
+            if (now - last
+            
