@@ -1,38 +1,25 @@
 package com.shadowbrine.shadowgodbow;
 
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.format.TextDecoration;
-import org.bukkit.Bukkit;
-import org.bukkit.EntityEffect;
+import org.bukkit.ChatColor;
 import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
-import org.bukkit.Particle;
-import org.bukkit.Sound;
 import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
-import org.bukkit.block.Block;
 import org.bukkit.entity.Arrow;
-import org.bukkit.entity.Entity;
+import org.bukkit.entity.Creeper;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.entity.WitherSkeleton;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
-import org.bukkit.event.entity.EntityDeathEvent;
-import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
-import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.Damageable;
-import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -40,251 +27,122 @@ import java.util.UUID;
 
 public class SlaveListener implements Listener {
 
-    private static final long SUPER_BOOM_COOLDOWN_MS = 30000L;
-
     private final Main plugin;
-    private final NamespacedKey bowKey;
-    private final NamespacedKey bowTypeKey;
-    private final NamespacedKey slaveOwnerKey;
-    private final NamespacedKey slaveTargetKey;
-    private final Map<UUID, Long> markedUntil;
-    private final Map<UUID, Long> superBoomCooldown = new HashMap<>();
+    private final Map<UUID, Long> abilityCooldown = new HashMap<>();
 
-    public SlaveListener(
-            Main plugin,
-            NamespacedKey bowKey,
-            NamespacedKey bowTypeKey,
-            NamespacedKey slaveOwnerKey,
-            NamespacedKey slaveTargetKey,
-            Map<UUID, Long> markedUntil
-    ) {
+    public SlaveListener(Main plugin) {
         this.plugin = plugin;
-        this.bowKey = bowKey;
-        this.bowTypeKey = bowTypeKey;
-        this.slaveOwnerKey = slaveOwnerKey;
-        this.slaveTargetKey = slaveTargetKey;
-        this.markedUntil = markedUntil;
     }
 
-    public long getRemainingCooldownSeconds(UUID playerId, long now) {
-        long left = superBoomCooldown.getOrDefault(playerId, 0L);
-        return left > now ? (left - now) / 1000 : 0;
+    @EventHandler
+    public void onSneakLeftClick(PlayerInteractEvent event) {
+        Action action = event.getAction();
+        if (action != Action.LEFT_CLICK_AIR && action != Action.LEFT_CLICK_BLOCK) return;
+
+        Player player = event.getPlayer();
+        if (!player.isSneaking()) return;
+
+        ItemStack item = player.getInventory().getItemInMainHand();
+        // STRICT: Only Ultimate God Bow can switch mode
+        if (!plugin.isUltimateBow(item)) return;
+
+        String current = plugin.getUltimateMode(item);
+        String next = "SUPER_BOOM".equals(current) ? "AUTO_BOW" : "SUPER_BOOM";
+        plugin.setUltimateMode(item, next);
+        player.sendActionBar(ChatColor.LIGHT_PURPLE + "Ultimate Mode: " + ChatColor.WHITE + next);
     }
 
-    public void applyGodBlessing(Player player) {
-        player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 120, 1));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 120, 1));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 1));
-        player.getWorld().spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1, 0), 25, 0.6, 0.8, 0.6, 0.05);
-    }
+    @EventHandler
+    public void onSwapHand(PlayerSwapHandItemsEvent event) {
+        Player player = event.getPlayer();
+        if (!player.isSneaking()) return;
 
-    public void triggerSuperBoom(Player shooter, Location center) {
+        ItemStack main = player.getInventory().getItemInMainHand();
+        String type = plugin.getBowType(main);
+        if (type == null) return;
+
+        // Ultimate uses Sneak+F for Auto Bow toggle (handled in AutoBowListener)
+        if (Main.TYPE_ULTIMATE.equals(type)) return;
+
+        event.setCancelled(true);
         long now = System.currentTimeMillis();
-        if (now < superBoomCooldown.getOrDefault(shooter.getUniqueId(), 0L)) {
-            long left = (superBoomCooldown.get(shooter.getUniqueId()) - now) / 1000;
-            shooter.sendActionBar(Component.text("Super Boom on cooldown: " + left + "s", NamedTextColor.RED));
+        long cdLeft = (abilityCooldown.getOrDefault(player.getUniqueId(), 0L) + 10_000L) - now;
+        if (cdLeft > 0L) {
+            player.sendActionBar(ChatColor.YELLOW + "Cooldown: " + (cdLeft / 1000L + 1) + "s");
             return;
         }
-        superBoomCooldown.put(shooter.getUniqueId(), now + SUPER_BOOM_COOLDOWN_MS);
+        abilityCooldown.put(player.getUniqueId(), now);
 
-        World world = center.getWorld();
-        if (world == null) return;
+        World world = player.getWorld();
+        Location loc = player.getLocation();
 
-        world.strikeLightningEffect(center);
-        world.createExplosion(center, 12.0F, true, true);
-        world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 12, 12, 6, 12, 0.2);
-        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 4.0F, 0.6F);
-
-        for (Player target : world.getPlayers()) {
-            Location tLoc = target.getLocation();
-            double dx = Math.abs(tLoc.getX() - center.getX());
-            double dz = Math.abs(tLoc.getZ() - center.getZ());
-            double dy = center.getY() - tLoc.getY();
-            if (dx <= 50.0 && dz <= 50.0 && dy >= -10.0 && dy <= 50.0) {
-                breakPlayerArmor(target);
-                popTotemOrKill(target, shooter);
+        if (Main.TYPE_BOMBER.equals(type)) {
+            // Bomber Ability 2: Cluster Barrage
+            Location target = loc.clone().add(loc.getDirection().normalize().multiply(8));
+            for (int i = -1; i <= 1; i++) {
+                TNTPrimed tnt = (TNTPrimed) world.spawnEntity(target.clone().add(i * 1.5, 1.5, 0), EntityType.TNT);
+                tnt.setFuseTicks(30);
             }
-        }
-
-        final int minX = center.getBlockX() - 50;
-        final int maxX = center.getBlockX() + 50;
-        final int minZ = center.getBlockZ() - 50;
-        final int maxZ = center.getBlockZ() + 50;
-        final int surfaceY = world.getHighestBlockYAt(center.getBlockX(), center.getBlockZ());
-        final int topY = Math.max(center.getBlockY(), surfaceY);
-
-        new BukkitRunnable() {
-            int x = minX;
-
-            @Override
-            public void run() {
-                int slices = 0;
-                while (x <= maxX && slices < 4) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        int columnTop = Math.max(topY, world.getHighestBlockYAt(x, z));
-                        int columnBottom = Math.max(world.getMinHeight(), columnTop - 50);
-                        for (int y = columnTop; y >= columnBottom; y--) {
-                            Block b = world.getBlockAt(x, y, z);
-                            Material mat = b.getType();
-                            if (mat != Material.AIR && mat != Material.BEDROCK && mat != Material.BARRIER) {
-                                b.setType(Material.AIR, false);
-                            }
-                        }
-                    }
-                    x++;
-                    slices++;
-                }
-                if (x > maxX) cancel();
-            }
-        }.runTaskTimer(plugin, 1L, 1L);
-    }
-
-    private void breakPlayerArmor(Player player) {
-        ItemStack[] armor = player.getInventory().getArmorContents();
-        for (int i = 0; i < armor.length; i++) {
-            ItemStack piece = armor[i];
-            if (piece != null && piece.getType() != Material.AIR) {
-                ItemMeta meta = piece.getItemMeta();
-                if (meta instanceof Damageable damageable) {
-                    damageable.setDamage(piece.getType().getMaxDurability());
-                    piece.setItemMeta(meta);
-                }
-                armor[i] = null;
-            }
-        }
-        player.getInventory().setArmorContents(armor);
-    }
-
-    private void popTotemOrKill(Player target, Player damager) {
-        boolean hasTotemMain = target.getInventory().getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING;
-        boolean hasTotemOff = target.getInventory().getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING;
-
-        if (hasTotemMain) {
-            ItemStack main = target.getInventory().getItemInMainHand();
-            main.setAmount(main.getAmount() - 1);
-            target.playEffect(EntityEffect.TOTEM_RESURRECT);
-            target.setHealth(Math.min(target.getMaxHealth(), 4.0));
-        } else if (hasTotemOff) {
-            ItemStack off = target.getInventory().getItemInOffHand();
-            off.setAmount(off.getAmount() - 1);
-            target.playEffect(EntityEffect.TOTEM_RESURRECT);
-            target.setHealth(Math.min(target.getMaxHealth(), 4.0));
-        } else {
-            target.damage(9999.0, damager);
+            player.sendActionBar(ChatColor.RED + "Bomber Ability 2: Cluster Barrage!");
+        } else if (Main.TYPE_GOD.equals(type)) {
+            // God Ability 2: Aegis Blessing
+            player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 200, 1));
+            player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 200, 1));
+            player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 2));
+            player.sendActionBar(ChatColor.GOLD + "God Ability 2: Aegis Blessing!");
         }
     }
 
-    public void spawnSlaveWitherSkeletons(Player owner, Player target, int count) {
+    @EventHandler
+    public void onArrowHit(EntityDamageByEntityEvent event) {
+        if (!(event.getDamager() instanceof Arrow arrow)) return;
+        if (!(arrow.getShooter() instanceof Player shooter)) return;
+        if (!(event.getEntity() instanceof LivingEntity target)) return;
+
+        ItemStack bow = shooter.getInventory().getItemInMainHand();
+        String type = plugin.getBowType(bow);
+        if (type == null) return;
+
+        Location targetLoc = target.getLocation();
         World world = target.getWorld();
-        for (int i = 0; i < count; i++) {
-            Location spawnLoc = target.getLocation().clone().add(
-                    Math.cos(i * (2 * Math.PI / count)) * 2.0,
-                    0,
-                    Math.sin(i * (2 * Math.PI / count)) * 2.0
-            );
-            WitherSkeleton skeleton = (WitherSkeleton) world.spawnEntity(spawnLoc, EntityType.WITHER_SKELETON);
-            skeleton.customName(Component.text("Slave", NamedTextColor.DARK_PURPLE, TextDecoration.BOLD));
-            skeleton.setCustomNameVisible(true);
 
-            AttributeInstance maxHp = skeleton.getAttribute(Attribute.MAX_HEALTH);
-            if (maxHp != null) {
-                maxHp.setBaseValue(100.0);
-                skeleton.setHealth(100.0);
+        switch (type) {
+            case Main.TYPE_BOMBER -> {
+                // Bomber Ability 1: Creeper explosion + TNT summon ON THE TARGET (not shooter)
+                Creeper creeper = (Creeper) world.spawnEntity(targetLoc, EntityType.CREEPER);
+                creeper.setPowered(true);
+                world.createExplosion(targetLoc, 2.5f, false, true, shooter);
+                creeper.remove();
+
+                TNTPrimed tnt = (TNTPrimed) world.spawnEntity(targetLoc.clone().add(0, 0.5, 0), EntityType.TNT);
+                tnt.setFuseTicks(35);
             }
-
-            AttributeInstance atk = skeleton.getAttribute(Attribute.ATTACK_DAMAGE);
-            if (atk != null) atk.setBaseValue(10.0);
-
-            EntityEquipment eq = skeleton.getEquipment();
-            if (eq != null) {
-                eq.setHelmet(new ItemStack(Material.DIAMOND_HELMET));
-                eq.setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
-                eq.setLeggings(new ItemStack(Material.DIAMOND_LEGGINGS));
-                eq.setBoots(new ItemStack(Material.DIAMOND_BOOTS));
-                eq.setItemInMainHand(new ItemStack(Material.NETHERITE_SWORD));
-                eq.setHelmetDropChance(0.0F);
-                eq.setChestplateDropChance(0.0F);
-                eq.setLeggingsDropChance(0.0F);
-                eq.setBootsDropChance(0.0F);
-                eq.setItemInMainHandDropChance(0.0F);
-            }
-
-            skeleton.getPersistentDataContainer().set(slaveOwnerKey, PersistentDataType.STRING, owner.getUniqueId().toString());
-            skeleton.getPersistentDataContainer().set(slaveTargetKey, PersistentDataType.STRING, target.getUniqueId().toString());
-            skeleton.setTarget(target);
-        }
-    }
-
-    @EventHandler
-    public void onEntityDamage(EntityDamageByEntityEvent event) {
-        if (event.getDamager() instanceof WitherSkeleton skeleton) {
-            String targetUuid = skeleton.getPersistentDataContainer().get(slaveTargetKey, PersistentDataType.STRING);
-            if (targetUuid != null) {
-                if (!event.getEntity().getUniqueId().toString().equals(targetUuid)) {
-                    event.setCancelled(true);
-                    return;
-                }
-                event.setDamage(10.0);
-                return;
-            }
-        }
-
-        if (event.getDamager() instanceof Arrow arrow && arrow.getPersistentDataContainer().has(bowKey, PersistentDataType.BYTE)) {
-            if (arrow.getShooter() instanceof Player player) {
-                ItemStack bow = player.getInventory().getItemInMainHand();
-                if (!plugin.isShadowBow(bow)) return;
-
-                int type = plugin.getBowType(bow);
-                if (type == Main.TYPE_SHADOW) {
-                    event.setDamage(event.getDamage() * 1.5);
-                    if (event.getEntity() instanceof LivingEntity living) {
-                        living.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 2));
-                        if (living instanceof Player targetPlayer) {
-                            spawnSlaveWitherSkeletons(player, targetPlayer, 5);
-                        }
-                    }
-                    markedUntil.put(event.getEntity().getUniqueId(), System.currentTimeMillis() + 4000L);
-                } else if (type == Main.TYPE_ULTIMATE_GOD) {
-                    event.setDamage(event.getDamage() * 1.75);
-                    if (event.getEntity() instanceof LivingEntity living) {
-                        living.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 2));
-                    }
-                    markedUntil.put(event.getEntity().getUniqueId(), System.currentTimeMillis() + 4000L);
-                } else if (type == Main.TYPE_GOD) {
-                    event.setDamage(event.getDamage() * 1.45);
-                    if (event.getEntity() instanceof LivingEntity living) {
-                        living.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 100, 0));
-                    }
-                    applyGodBlessing(player);
+            case Main.TYPE_SHADOW -> {
+                // Shadow Ability 1: Wither Strike
+                target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 1));
+                // Shadow Ability 2: Slave Wither Skeletons
+                for (int i = 0; i < 2; i++) {
+                    WitherSkeleton ws = (WitherSkeleton) world.spawnEntity(targetLoc.clone().add(i, 0, 0), EntityType.WITHER_SKELETON);
+                    ws.setTarget(target);
                 }
             }
-        }
-    }
+            case Main.TYPE_GOD -> {
+                // God Ability 1: Divine Lightning
+                world.strikeLightning(targetLoc);
+                target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 120, 0));
+            }
+            case Main.TYPE_ULTIMATE -> {
+                // Check if this arrow came from Auto Bow
+                boolean isAutoArrow = arrow.getPersistentDataContainer()
+                        .has(plugin.getAutoBowArrowKey(), PersistentDataType.BYTE);
 
-    @EventHandler
-    public void onSlaveTarget(EntityTargetLivingEntityEvent event) {
-        Entity entity = event.getEntity();
-        if (entity instanceof WitherSkeleton skeleton) {
-            String targetUuid = skeleton.getPersistentDataContainer().get(slaveTargetKey, PersistentDataType.STRING);
-            if (targetUuid != null) {
-                LivingEntity target = event.getTarget();
-                if (target == null || !target.getUniqueId().toString().equals(targetUuid)) {
-                    event.setCancelled(true);
-                    Player assigned = Bukkit.getPlayer(UUID.fromString(targetUuid));
-                    if (assigned != null && assigned.isOnline() && !assigned.isDead()) {
-                        skeleton.setTarget(assigned);
-                    }
+                // Super Boom ONLY on normal single shot (not Auto Bow)
+                if (!isAutoArrow && "SUPER_BOOM".equals(plugin.getUltimateMode(bow))) {
+                    world.createExplosion(targetLoc, 4.0f, false, true, shooter);
                 }
             }
+            default -> {
+            }
         }
-    }
-
-    @EventHandler
-    public void onEntityDeath(EntityDeathEvent event) {
-        Long until = markedUntil.get(event.getEntity().getUniqueId());
-        if (until != null && System.currentTimeMillis() < until) {
-            event.setDroppedExp(event.getDroppedExp() * 2);
-        }
-        markedUntil.remove(event.getEntity().getUniqueId());
     }
 }
