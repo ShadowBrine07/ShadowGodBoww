@@ -1,0 +1,22 @@
+name: ShadowGodBow
+version: 1.0
+main: com.shadowbrine.shadowgodbow.Main
+api-version: "1.21"
+author: ShadowBrine07
+description: Shadow God Bow plugin with Bomber, Shadow, God, and Ultimate God tiers.
+
+commands:
+  godbow:
+    description: Give Shadow God Bow variants.
+    usage: /godbow <bomber|shadow|god|ultimate> [amount]
+    permission: shadowgodbow.admin
+  limit:
+    description: Set max limit for a bow type.
+    usage: /limit godbow <bomber|shadow|god|ultimate> <amount>
+    permission: shadowgodbow.admin
+
+permissions:
+  shadowgodbow.admin:
+    description: Admin access to godbow and limit commands.
+    default: op
+    
