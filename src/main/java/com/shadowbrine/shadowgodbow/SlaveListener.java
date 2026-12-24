@@ -27,8 +27,12 @@ import java.util.UUID;
 
 public class SlaveListener implements Listener {
 
+    private static final long SUPER_BOOM_COOLDOWN_MS = 5L * 60L * 1000L; // 5 minutes
+    private static final long ABILITY_COOLDOWN_MS = 10_000L;
+
     private final Main plugin;
     private final Map<UUID, Long> abilityCooldown = new HashMap<>();
+    private final Map<UUID, Long> superBoomCooldown = new HashMap<>();
 
     public SlaveListener(Main plugin) {
         this.plugin = plugin;
@@ -66,7 +70,7 @@ public class SlaveListener implements Listener {
 
         event.setCancelled(true);
         long now = System.currentTimeMillis();
-        long cdLeft = (abilityCooldown.getOrDefault(player.getUniqueId(), 0L) + 10_000L) - now;
+        long cdLeft = (abilityCooldown.getOrDefault(player.getUniqueId(), 0L) + ABILITY_COOLDOWN_MS) - now;
         if (cdLeft > 0L) {
             player.sendActionBar(ChatColor.YELLOW + "Cooldown: " + (cdLeft / 1000L + 1) + "s");
             return;
@@ -132,12 +136,24 @@ public class SlaveListener implements Listener {
                 target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 120, 0));
             }
             case Main.TYPE_ULTIMATE -> {
-                // Check if this arrow came from Auto Bow
                 boolean isAutoArrow = arrow.getPersistentDataContainer()
                         .has(plugin.getAutoBowArrowKey(), PersistentDataType.BYTE);
 
-                // Super Boom ONLY on normal single shot (not Auto Bow)
+                // Super Boom ONLY on normal single shot (not Auto Bow), with 5-minute cooldown
                 if (!isAutoArrow && "SUPER_BOOM".equals(plugin.getUltimateMode(bow))) {
+                    long now = System.currentTimeMillis();
+                    UUID shooterId = shooter.getUniqueId();
+                    long remainingMs = (superBoomCooldown.getOrDefault(shooterId, 0L) + SUPER_BOOM_COOLDOWN_MS) - now;
+
+                    if (remainingMs > 0L) {
+                        long totalSec = (remainingMs + 999L) / 1000L;
+                        long mins = totalSec / 60L;
+                        long secs = totalSec % 60L;
+                        shooter.sendActionBar(ChatColor.YELLOW + "Super Boom Cooldown: " + mins + "m " + secs + "s");
+                        return;
+                    }
+
+                    superBoomCooldown.put(shooterId, now);
                     world.createExplosion(targetLoc, 4.0f, false, true, shooter);
                 }
             }
