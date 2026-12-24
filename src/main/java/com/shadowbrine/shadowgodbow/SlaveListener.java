@@ -38,7 +38,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-public class FlareListener implements Listener {
+public class SlaveListener implements Listener {
 
     private static final long SUPER_BOOM_COOLDOWN_MS = 30000L;
 
@@ -50,7 +50,7 @@ public class FlareListener implements Listener {
     private final Map<UUID, Long> markedUntil;
     private final Map<UUID, Long> superBoomCooldown = new HashMap<>();
 
-    public FlareListener(
+    public SlaveListener(
             Main plugin,
             NamespacedKey bowKey,
             NamespacedKey bowTypeKey,
