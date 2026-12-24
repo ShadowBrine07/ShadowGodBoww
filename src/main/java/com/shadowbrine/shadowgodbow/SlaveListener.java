@@ -4,8 +4,11 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Creeper;
@@ -85,6 +88,14 @@ public class SlaveListener implements Listener {
 
     private static long packBlock(int x, int y, int z) {
         return (((long) x & 0x3FFFFFFL) << 38) | (((long) z & 0x3FFFFFFL) << 12) | ((long) y & 0xFFFL);
+    }
+
+    private Attribute getMaxHealthAttribute() {
+        Attribute attr = Registry.ATTRIBUTE.get(NamespacedKey.minecraft("max_health"));
+        if (attr != null) {
+            return attr;
+        }
+        return Registry.ATTRIBUTE.get(NamespacedKey.minecraft("generic.max_health"));
     }
 
     @EventHandler
@@ -341,16 +352,20 @@ public class SlaveListener implements Listener {
 
     private void applyShadowHit(World world, LivingEntity target, Location loc) {
         target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 140, 2));
+        Attribute maxHealthAttr = getMaxHealthAttribute();
+
         for (int i = 0; i < 3; i++) {
             WitherSkeleton ws = (WitherSkeleton) world.spawnEntity(loc.clone().add(i - 1, 0, 0), EntityType.WITHER_SKELETON);
             ws.setCustomName(ChatColor.DARK_PURPLE + "Shadow Slave");
             ws.setCustomNameVisible(true);
             ws.setTarget(target);
 
-            var maxHp = ws.getAttribute(Attribute.MAX_HEALTH);
-            if (maxHp != null) {
-                maxHp.setBaseValue(100.0); // 50 hearts
-                ws.setHealth(100.0);
+            if (maxHealthAttr != null) {
+                AttributeInstance maxHp = ws.getAttribute(maxHealthAttr);
+                if (maxHp != null) {
+                    maxHp.setBaseValue(100.0); // 50 hearts
+                    ws.setHealth(100.0);
+                }
             }
 
             EntityEquipment eq = ws.getEquipment();
