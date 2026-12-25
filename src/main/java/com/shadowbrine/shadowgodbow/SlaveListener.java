@@ -1,21 +1,15 @@
 package com.shadowbrine.shadowgodbow;
 
 import org.bukkit.*;
-import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.*;
 import org.bukkit.entity.*;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
+import org.bukkit.event.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.*;
-import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerSwapHandItemsEvent;
-import org.bukkit.inventory.EntityEquipment;
-import org.bukkit.inventory.ItemStack;
+import org.bukkit.event.player.*;
+import org.bukkit.inventory.*;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
+import org.bukkit.potion.*;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
@@ -234,7 +228,7 @@ public class SlaveListener implements Listener {
 
     private void tryBoom(World w, Player shooter, Arrow arrow, Location loc) {
         if (arrow.getPersistentDataContainer().has(plugin.getAutoBowArrowKey(), PersistentDataType.BYTE)) return;
-        long now = System.currentTimeMillis(), id = shooter.getUniqueId().getMostSignificantBits();
+        long now = System.currentTimeMillis();
         UUID uid = shooter.getUniqueId();
         long left = (boomCd.getOrDefault(uid, 0L) + SUPER_BOOM_CD) - now;
         if (left > 0L) {
