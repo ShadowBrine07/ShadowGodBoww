@@ -2,13 +2,18 @@ package com.shadowbrine.shadowgodbow;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Color;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
+import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.enchantments.Enchantment;
-import org.bukkit.entity.Arrow;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -20,12 +25,18 @@ import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 public class Main extends JavaPlugin implements Listener, TabCompleter {
 
@@ -41,6 +52,23 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     public static final String COSMIC_MODE_DOMAIN = "DOMAIN";
     public static final String COSMIC_MODE_UNIVERSAL = "UNIVERSAL";
 
+    private static final int DOMAIN_RADIUS = 25;
+
+    private static final class DomainSphere {
+        final UUID ownerId;
+        final World world;
+        final Location center;
+        final Set<Long> shell = new HashSet<>();
+        final long expiresAt;
+
+        DomainSphere(UUID o, World w, Location c, long e) {
+            ownerId = o;
+            world = w;
+            center = c;
+            expiresAt = e;
+        }
+    }
+
     private NamespacedKey bowTypeKey;
     private NamespacedKey ultimateModeKey;
     private NamespacedKey cosmicModeKey;
@@ -49,6 +77,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
 
     private SlaveListener slaveListener;
     private AutoBowListener autoBowListener;
+    private final List<DomainSphere> domains = new ArrayList<>();
 
     @Override
     public void onEnable() {
@@ -81,6 +110,106 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         if (this.slaveListener != null) {
             this.slaveListener.cleanupDomains();
         }
+    }
+
+    private static long pack(int x, int y, int z) {
+        return (((long) x & 0x3FFFFFFL) << 38) | (((long) z & 0x3FFFFFFL) << 12) | ((long) y & 0xFFFL);
+    }
+
+    public void spawnCosmicDomain(Player owner, Location center) {
+        World w = center.getWorld();
+        if (w == null) return;
+        DomainSphere d = new DomainSphere(owner.getUniqueId(), w, center.clone(), System.currentTimeMillis() + 18_000L);
+        int cx = center.getBlockX(), cy = center.getBlockY(), cz = center.getBlockZ();
+        int rOut = DOMAIN_RADIUS * DOMAIN_RADIUS, rIn = (DOMAIN_RADIUS - 1) * (DOMAIN_RADIUS - 1);
+        for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++) {
+            for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++) {
+                for (int dz = -DOMAIN_RADIUS; dz <= DOMAIN_RADIUS; dz++) {
+                    int dist = dx * dx + dy * dy + dz * dz;
+                    if (dist <= rOut && dist >= rIn) {
+                        Block b = w.getBlockAt(cx + dx, cy + dy, cz + dz);
+                        if (b.getType() == Material.AIR) {
+                            b.setType(Material.BLACK_CONCRETE, false);
+                            d.shell.add(pack(b.getX(), b.getY(), b.getZ()));
+                        }
+                    }
+                }
+            }
+        }
+        domains.add(d);
+        spawnBlackSphereParticles(w, center, 4.0);
+        ghostPass(owner, d);
+        owner.sendActionBar(ChatColor.AQUA + "COSMIC 50x50 DOMAIN EXPANDED!");
+    }
+
+    public void spawnBlackSphereParticles(World w, Location c, double rMax) {
+        Particle.DustOptions black = new Particle.DustOptions(Color.fromRGB(10, 10, 10), 2.4f);
+        for (double phi = 0; phi <= Math.PI; phi += Math.PI / 10) {
+            double y = rMax * Math.cos(phi), r = rMax * Math.sin(phi);
+            for (double th = 0; th < Math.PI * 2; th += Math.PI / 10) {
+                Location p = c.clone().add(r * Math.cos(th), y + 1.0, r * Math.sin(th));
+                w.spawnParticle(Particle.DUST, p, 1, 0, 0, 0, 0, black);
+                w.spawnParticle(Particle.SMOKE, p, 1, 0, 0, 0, 0);
+            }
+        }
+    }
+
+    public void tickDomains() {
+        long now = System.currentTimeMillis();
+        Iterator<DomainSphere> it = domains.iterator();
+        while (it.hasNext()) {
+            DomainSphere d = it.next();
+            if (now >= d.expiresAt) {
+                removeSphere(d);
+                it.remove();
+                continue;
+            }
+            Player owner = Bukkit.getPlayer(d.ownerId);
+            if (owner != null && owner.isOnline()) {
+                ghostPass(owner, d);
+                for (Entity e : d.world.getNearbyEntities(d.center, DOMAIN_RADIUS, DOMAIN_RADIUS, DOMAIN_RADIUS)) {
+                    if (e instanceof LivingEntity le && !le.getUniqueId().equals(owner.getUniqueId())) {
+                        le.damage(45.0, owner);
+                        le.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 140, 3));
+                    }
+                }
+            }
+        }
+    }
+
+    private void ghostPass(Player owner, DomainSphere d) {
+        if (!owner.getWorld().equals(d.world)) return;
+        Location p = owner.getLocation();
+        int px = p.getBlockX(), py = p.getBlockY(), pz = p.getBlockZ();
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -2; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (d.shell.contains(pack(px + dx, py + dy, pz + dz))) {
+                        owner.sendBlockChange(d.world.getBlockAt(px + dx, py + dy, pz + dz).getLocation(),
+                                Material.AIR.createBlockData());
+                    }
+                }
+            }
+        }
+    }
+
+    private void removeSphere(DomainSphere d) {
+        int cx = d.center.getBlockX(), cy = d.center.getBlockY(), cz = d.center.getBlockZ();
+        for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++) {
+            for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++) {
+                for (int dz = -DOMAIN_RADIUS; dz <= DOMAIN_RADIUS; dz++) {
+                    if (d.shell.contains(pack(cx + dx, cy + dy, cz + dz))) {
+                        Block b = d.world.getBlockAt(cx + dx, cy + dy, cz + dz);
+                        if (b.getType() == Material.BLACK_CONCRETE) b.setType(Material.AIR, false);
+                    }
+                }
+            }
+        }
+    }
+
+    public void cleanupDomains() {
+        for (DomainSphere d : domains) removeSphere(d);
+        domains.clear();
     }
 
     public NamespacedKey getAutoBowArrowKey() {
