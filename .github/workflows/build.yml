@@ -2,7 +2,7 @@ name: Build ShadowGodBow
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "**" ]
   workflow_dispatch:
 
 jobs:
@@ -14,16 +14,22 @@ jobs:
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: 'maven'
+          distribution: temurin
+          java-version: "21"
 
       - name: Build with Maven
-        run: mvn -B package --file pom.xml
+        run: mvn -B clean package
 
-      - name: Upload JAR artifact
+      - name: Package clean JAR zip
+        run: |
+          mkdir -p dist
+          cp target/ShadowGodBow-*.jar dist/
+          rm -f dist/original-*.jar
+          (cd dist && zip -r ../ShadowGodBow.jar.zip *.jar)
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ShadowGodBow-jar
-          path: target/*.jar
+          path: ShadowGodBow.jar.zip
           
