@@ -50,8 +50,9 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         if (cmd != null) { cmd.setExecutor(this); cmd.setTabCompleter(this); }
         slaves = new SlaveListener(this);
         autoBow = new AutoBowListener(this);
-        PluginManager pm = Bukkit.getPluginManager();
-        pm.registerEvents(this, this); pm.registerEvents(slaves, this); pm.registerEvents(autoBow, this);
+        Bukkit.getPluginManager().registerEvents(this, this);
+        Bukkit.getPluginManager().registerEvents(slaves, this);
+        Bukkit.getPluginManager().registerEvents(autoBow, this);
         buffTask = Bukkit.getScheduler().runTaskTimer(this, this::syncBuffs, 10L, 10L);
     }
 
