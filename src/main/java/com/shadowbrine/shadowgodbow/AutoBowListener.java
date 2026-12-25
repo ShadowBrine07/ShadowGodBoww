@@ -1,25 +1,16 @@
 package com.shadowbrine.shadowgodbow;
 
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
-import org.bukkit.Sound;
-import org.bukkit.entity.Arrow;
-import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
+import org.bukkit.*;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityShootBowEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.inventory.EquipmentSlot;
-import org.bukkit.inventory.ItemStack;
+import org.bukkit.event.player.*;
+import org.bukkit.inventory.*;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
 public class AutoBowListener implements Listener {
 
@@ -33,9 +24,7 @@ public class AutoBowListener implements Listener {
     }
 
     public void cleanup() {
-        for (BukkitTask task : burstTasks.values()) {
-            if (task != null) task.cancel();
-        }
+        for (BukkitTask t : burstTasks.values()) if (t != null) t.cancel();
         burstTasks.clear();
         autoEnabled.clear();
         lastShot.clear();
@@ -46,11 +35,7 @@ public class AutoBowListener implements Listener {
         if (!(event.getEntity() instanceof Player player)) return;
         String type = plugin.getBowType(event.getBow());
         if (type == null) return;
-
-        if (event.getProjectile() instanceof Arrow arrow) {
-            arrow.setCritical(true);
-        }
-
+        if (event.getProjectile() instanceof Arrow arrow) arrow.setCritical(true);
         if (Main.TYPE_ULTIMATE.equals(type)
                 && Main.ULTIMATE_MODE_AUTO_BOW.equals(plugin.getUltimateMode(event.getBow()))
                 && autoEnabled.getOrDefault(player.getUniqueId(), false)) {
@@ -63,7 +48,6 @@ public class AutoBowListener implements Listener {
         if (event.getHand() != EquipmentSlot.HAND) return;
         Action action = event.getAction();
         if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
-
         Player player = event.getPlayer();
         ItemStack bow = player.getInventory().getItemInMainHand();
         if (!plugin.isUltimateBow(bow)) return;
@@ -76,7 +60,6 @@ public class AutoBowListener implements Listener {
             event.setCancelled(true);
             return;
         }
-
         if (autoEnabled.getOrDefault(player.getUniqueId(), false)
                 && Main.ULTIMATE_MODE_AUTO_BOW.equals(plugin.getUltimateMode(bow))) {
             long now = System.currentTimeMillis();
@@ -90,19 +73,10 @@ public class AutoBowListener implements Listener {
         UUID id = player.getUniqueId();
         BukkitTask prev = burstTasks.remove(id);
         if (prev != null) prev.cancel();
-
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
             int left = 3;
-
-            @Override
-            public void run() {
-                if (!player.isOnline() || player.isDead() || left-- <= 0) {
-                    BukkitTask t = burstTasks.remove(id);
-                    if (t != null) t.cancel();
-                    return;
-                }
-                ItemStack hand = player.getInventory().getItemInMainHand();
-                if (!plugin.isUltimateBow(hand)) {
+            @Override public void run() {
+                if (!player.isOnline() || player.isDead() || left-- <= 0 || !plugin.isUltimateBow(player.getInventory().getItemInMainHand())) {
                     BukkitTask t = burstTasks.remove(id);
                     if (t != null) t.cancel();
                     return;
@@ -110,7 +84,6 @@ public class AutoBowListener implements Listener {
                 fireAutoArrow(player);
             }
         }, 4L, 4L);
-
         burstTasks.put(id, task);
     }
 
