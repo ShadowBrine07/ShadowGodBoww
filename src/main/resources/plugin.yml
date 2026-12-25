@@ -1,17 +1,18 @@
 name: ShadowGodBow
-version: ${project.version}
-main: com.shadowbrine.shadowgodbow.Main
-api-version: "1.21"
+version: 1.2.0
+main: com.shadowbrine07.shadowgodbow.Main
+api-version: '1.21'
+author: ShadowBrine07
+description: Multi-tier custom bow plugin with Bomber, Shadow Leader Slave, Cosmic Sphere, Auto Bow, and God Book One-Shot.
+
 commands:
   godbow:
-    description: Give a custom ShadowGodBow tier
-    usage: /godbow <bomber|shadow|god|ultimate|cosmic> [amount]
+    description: Give ShadowGodBow bows, God Book, or toggle auto-bow info
+    usage: /godbow <player> <god|bomber|shadow|cosmic|ultimate|book>
     permission: shadowgodbow.admin
-  limit:
-    description: Set max craft limits for bows
-    usage: /limit godbow <bomber|shadow|god|ultimate|cosmic> <amount|-1>
-    permission: shadowgodbow.admin
+
 permissions:
   shadowgodbow.admin:
+    description: Allows using /godbow and receiving all custom bows
     default: op
     
