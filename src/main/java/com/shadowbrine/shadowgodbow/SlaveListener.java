@@ -11,58 +11,67 @@ import org.bukkit.inventory.*;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.*;
 import org.bukkit.scheduler.BukkitTask;
-import org.bukkit.util.Vector;
 
 import java.util.*;
 
 public class SlaveListener implements Listener {
 
-    private static final long SUPER_BOOM_CD = 5L * 60L * 1000L;
-    private static final long ABILITY_CD = 8_000L;
-    private static final long DOMAIN_CD = 20_000L;
+    private static final List<PotionEffectType> NEGATIVE_EFFECTS = List.of(
+            PotionEffectType.BLINDNESS, PotionEffectType.SLOWNESS, PotionEffectType.WEAKNESS,
+            PotionEffectType.POISON, PotionEffectType.NAUSEA, PotionEffectType.HUNGER
+    );
 
     private final Main plugin;
     private final NamespacedKey ownerKey, leaderKey;
-    private final Map<UUID, Long> abilityCd = new HashMap<>(), domainCd = new HashMap<>(), boomCd = new HashMap<>();
     private final Map<UUID, UUID> ownerToLeader = new HashMap<>(), ownerTarget = new HashMap<>();
-    private final BukkitTask syncTask;
+    private final Random rnd = new Random();
+    private final BukkitTask task;
 
     public SlaveListener(Main plugin) {
         this.plugin = plugin;
         this.ownerKey = new NamespacedKey(plugin, "slave_owner");
         this.leaderKey = new NamespacedKey(plugin, "is_leader_slave");
-        this.syncTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickSync, 10L, 10L);
+        this.task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 10L, 10L);
     }
 
-    public void cleanupDomains() {
-        if (syncTask != null) syncTask.cancel();
-        plugin.cleanupDomains();
-        ownerToLeader.clear();
-        ownerTarget.clear();
+    public void cleanup() { if (task != null) task.cancel(); ownerToLeader.clear(); ownerTarget.clear(); }
+
+    public boolean isOwnedSlave(LivingEntity e, UUID ownerId) {
+        return e instanceof WitherSkeleton ws && ownerId.toString().equals(ws.getPersistentDataContainer().get(ownerKey, PersistentDataType.STRING));
     }
 
-    private Attribute maxHpAttr() {
-        Attribute a = Registry.ATTRIBUTE.get(NamespacedKey.minecraft("max_health"));
-        return a != null ? a : Registry.ATTRIBUTE.get(NamespacedKey.minecraft("generic.max_health"));
+    private Attribute attr(String name) {
+        Attribute a = Registry.ATTRIBUTE.get(NamespacedKey.minecraft(name));
+        return a != null ? a : Registry.ATTRIBUTE.get(NamespacedKey.minecraft("generic." + name));
+    }
+
+    private void tick() {
+        plugin.tickDomains();
+        for (Map.Entry<UUID, UUID> e : ownerTarget.entrySet()) {
+            Entity ent = Bukkit.getEntity(e.getValue());
+            if (ent instanceof LivingEntity t && t.isValid() && !t.isDead()) syncSlaves(e.getKey(), t);
+        }
     }
 
     @EventHandler
     public void onSneakLeft(PlayerInteractEvent e) {
-        Action a = e.getAction();
-        if (a != Action.LEFT_CLICK_AIR && a != Action.LEFT_CLICK_BLOCK) return;
+        Action act = e.getAction();
+        if (act != Action.LEFT_CLICK_AIR && act != Action.LEFT_CLICK_BLOCK) return;
         Player p = e.getPlayer();
         if (!p.isSneaking()) return;
         ItemStack item = p.getInventory().getItemInMainHand();
-        if (plugin.isUltimateBow(item)) {
-            String next = Main.ULTIMATE_MODE_SUPER_BOOM.equals(plugin.getUltimateMode(item))
-                    ? Main.ULTIMATE_MODE_AUTO_BOW : Main.ULTIMATE_MODE_SUPER_BOOM;
-            plugin.setUltimateMode(item, next);
-            p.sendActionBar(ChatColor.LIGHT_PURPLE + "Ultimate Mode: " + ChatColor.WHITE + next);
-        } else if (plugin.isCosmicBow(item)) {
-            String next = Main.COSMIC_MODE_DOMAIN.equals(plugin.getCosmicMode(item))
-                    ? Main.COSMIC_MODE_UNIVERSAL : Main.COSMIC_MODE_DOMAIN;
+        if (plugin.isUltimate(item)) {
+            String next = switch (plugin.getUltMode(item)) {
+                case Main.MODE_BOMBER -> Main.MODE_SHADOW;
+                case Main.MODE_SHADOW -> Main.MODE_GOD;
+                default -> Main.MODE_BOMBER;
+            };
+            plugin.setUltMode(item, next);
+            p.sendActionBar(ChatColor.LIGHT_PURPLE + "Ultimate Mode: " + next);
+        } else if (plugin.isCosmic(item)) {
+            String next = Main.COSMIC_UNIVERSAL.equals(plugin.getCosmicMode(item)) ? Main.COSMIC_DOMAIN : Main.COSMIC_UNIVERSAL;
             plugin.setCosmicMode(item, next);
-            p.sendActionBar(ChatColor.AQUA + "Cosmic Cycle: " + ChatColor.WHITE + next);
+            p.sendActionBar(ChatColor.AQUA + "Cosmic Mode: " + next);
         }
     }
 
@@ -70,36 +79,10 @@ public class SlaveListener implements Listener {
     public void onSwap(PlayerSwapHandItemsEvent e) {
         Player p = e.getPlayer();
         if (!p.isSneaking()) return;
-        ItemStack main = p.getInventory().getItemInMainHand();
-        String type = plugin.getBowType(main);
-        if (type == null || Main.TYPE_ULTIMATE.equals(type)) return;
+        String type = plugin.getBowType(p.getInventory().getItemInMainHand());
+        if (!Main.TYPE_COSMIC.equals(type)) return;
         e.setCancelled(true);
-        long now = System.currentTimeMillis();
-
-        if (Main.TYPE_COSMIC.equals(type)) {
-            long left = (domainCd.getOrDefault(p.getUniqueId(), 0L) + DOMAIN_CD) - now;
-            if (left > 0L) { p.sendActionBar(ChatColor.AQUA + "Domain CD: " + (left / 1000L + 1) + "s"); return; }
-            domainCd.put(p.getUniqueId(), now);
-            plugin.spawnCosmicDomain(p, p.getLocation());
-            return;
-        }
-        long left = (abilityCd.getOrDefault(p.getUniqueId(), 0L) + ABILITY_CD) - now;
-        if (left > 0L) { p.sendActionBar(ChatColor.YELLOW + "Ability CD: " + (left / 1000L + 1) + "s"); return; }
-        abilityCd.put(p.getUniqueId(), now);
-        if (Main.TYPE_GOD.equals(type)) {
-            p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 240, 2));
-            p.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 240, 2));
-            p.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 240, 3));
-            p.sendActionBar(ChatColor.GOLD + "Aegis Blessing Active!");
-        }
-    }
-
-    private void tickSync() {
-        plugin.tickDomains();
-        for (Map.Entry<UUID, UUID> e : ownerTarget.entrySet()) {
-            Entity ent = Bukkit.getEntity(e.getValue());
-            if (ent instanceof LivingEntity t && t.isValid() && !t.isDead()) syncSlaves(e.getKey(), t);
-        }
+        plugin.spawnCosmicDomain(p, p.getLocation());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -113,31 +96,23 @@ public class SlaveListener implements Listener {
         if (tid != null && Bukkit.getEntity(tid) instanceof LivingEntity le && le.isValid() && !le.isDead()) e.setTarget(le);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onDeath(EntityDeathEvent e) {
-        if (!(e.getEntity() instanceof WitherSkeleton ws)) return;
-        String o = ws.getPersistentDataContainer().get(ownerKey, PersistentDataType.STRING);
-        Byte l = ws.getPersistentDataContainer().get(leaderKey, PersistentDataType.BYTE);
-        if (o != null && l != null && l == 1) ownerToLeader.remove(UUID.fromString(o));
-    }
-
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onDamage(EntityDamageByEntityEvent e) {
         if (e.getDamager() instanceof Player atk && e.getEntity() instanceof WitherSkeleton hit) {
             String o = hit.getPersistentDataContainer().get(ownerKey, PersistentDataType.STRING);
-            if (o != null && o.equals(atk.getUniqueId().toString())) {
-                e.setCancelled(true);
-                UUID tid = ownerTarget.get(atk.getUniqueId());
-                if (tid != null && Bukkit.getEntity(tid) instanceof LivingEntity enemy) syncSlaves(atk.getUniqueId(), enemy);
-                return;
-            }
+            if (o != null && o.equals(atk.getUniqueId().toString())) { e.setCancelled(true); return; }
         }
         if (e.getDamager() instanceof WitherSkeleton leader && e.getEntity() instanceof LivingEntity enemy) {
             Byte l = leader.getPersistentDataContainer().get(leaderKey, PersistentDataType.BYTE);
             String o = leader.getPersistentDataContainer().get(ownerKey, PersistentDataType.STRING);
             if (l != null && l == 1 && o != null) {
                 UUID ownerId = UUID.fromString(o);
-                if (!enemy.getUniqueId().equals(ownerId)) { ownerTarget.put(ownerId, enemy.getUniqueId()); syncSlaves(ownerId, enemy); }
+                if (!enemy.getUniqueId().equals(ownerId)) {
+                    ownerTarget.put(ownerId, enemy.getUniqueId());
+                    syncSlaves(ownerId, enemy);
+                    enemy.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 160, 2));
+                    if (enemy instanceof Player tp) { tp.setFoodLevel(Math.max(0, tp.getFoodLevel() - 4)); tp.setSaturation(0f); }
+                }
             }
         }
         if (!(e.getDamager() instanceof Arrow arrow) || !(arrow.getShooter() instanceof Player shooter)
@@ -152,91 +127,72 @@ public class SlaveListener implements Listener {
         switch (type) {
             case Main.TYPE_BOMBER -> applyBomber(w, shooter, loc);
             case Main.TYPE_SHADOW -> applyShadow(w, shooter, target, loc);
-            case Main.TYPE_GOD -> { w.strikeLightning(loc); target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 140, 0)); }
-            case Main.TYPE_ULTIMATE -> { if (Main.ULTIMATE_MODE_SUPER_BOOM.equals(plugin.getUltimateMode(bow))) tryBoom(w, shooter, arrow, loc); }
+            case Main.TYPE_GOD -> applyGod(w, shooter, target, loc);
+            case Main.TYPE_ULTIMATE -> {
+                String mode = plugin.getUltMode(bow);
+                if (Main.MODE_BOMBER.equals(mode)) applyBomber(w, shooter, loc);
+                else if (Main.MODE_SHADOW.equals(mode)) applyShadow(w, shooter, target, loc);
+                else applyGod(w, shooter, target, loc);
+            }
             case Main.TYPE_COSMIC -> {
-                Vector pull = loc.toVector().subtract(shooter.getLocation().toVector()).normalize().multiply(-0.7);
-                target.setVelocity(pull.setY(0.45));
-                w.createExplosion(loc, 5.0f, false, true, shooter);
-                target.damage(25.0, shooter);
-                plugin.spawnBlackSphereParticles(w, loc, 3.5);
-                if (Main.COSMIC_MODE_UNIVERSAL.equals(plugin.getCosmicMode(bow))) {
-                    applyBomber(w, shooter, loc); applyShadow(w, shooter, target, loc);
-                    w.strikeLightning(loc); target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 140, 0));
-                    tryBoom(w, shooter, arrow, loc);
+                if (Main.COSMIC_UNIVERSAL.equals(plugin.getCosmicMode(bow))) {
+                    applyBomber(w, shooter, loc); applyShadow(w, shooter, target, loc); applyGod(w, shooter, target, loc);
+                } else {
+                    plugin.spawnCosmicDomain(shooter, loc);
                 }
             }
-            default -> { }
         }
     }
 
     private void applyBomber(World w, Player shooter, Location loc) {
         Creeper c = (Creeper) w.spawnEntity(loc, EntityType.CREEPER);
-        c.setPowered(true); w.createExplosion(loc, 4.0f, false, true, shooter); c.remove();
-        for (int i = 0; i < 50; i++) {
-            double ox = ((i % 7) - 3) * 0.6, oz = ((i / 7) % 7 - 3) * 0.6;
-            TNTPrimed tnt = (TNTPrimed) w.spawnEntity(loc.clone().add(ox, 10.0 + (i % 4) * 0.4, oz), EntityType.TNT);
-            tnt.setFuseTicks(35 + (i % 10)); tnt.setSource(shooter);
+        c.setPowered(true); w.createExplosion(loc, 5.0f, false, true, shooter); c.remove();
+        for (int i = 0; i < 10; i++) {
+            TNTPrimed tnt = (TNTPrimed) w.spawnEntity(loc.clone().add((rnd.nextDouble() - 0.5) * 3, 10.0, (rnd.nextDouble() - 0.5) * 3), EntityType.TNT);
+            tnt.setFuseTicks(35); tnt.setSource(shooter);
         }
+        w.playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 1.5f, 0.8f);
+        shooter.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 120, 1));
     }
 
     private void applyShadow(World w, Player owner, LivingEntity target, Location loc) {
-        target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 140, 2));
         UUID ownerId = owner.getUniqueId();
         ownerTarget.put(ownerId, target.getUniqueId());
-        WitherSkeleton leader = null;
-        UUID lid = ownerToLeader.get(ownerId);
-        if (lid != null && Bukkit.getEntity(lid) instanceof WitherSkeleton ws && ws.isValid() && !ws.isDead()) leader = ws;
-        if (leader == null) {
-            Attribute maxAttr = maxHpAttr();
-            leader = spawnSkeleton(w, ownerId, loc.clone().add(0, 0, 1), true, maxAttr);
-            ownerToLeader.put(ownerId, leader.getUniqueId());
-            for (int i = 0; i < 3; i++) spawnSkeleton(w, ownerId, loc.clone().add(i - 1, 0, 0), false, maxAttr);
+        Attribute hpAttr = attr("max_health"), atkAttr = attr("attack_damage");
+        for (int i = 0; i < 4; i++) {
+            boolean leader = (i == 0);
+            WitherSkeleton ws = (WitherSkeleton) w.spawnEntity(loc.clone().add(i - 1.5, 0, 1), EntityType.WITHER_SKELETON);
+            ws.setCustomName(leader ? ChatColor.GOLD + "Leader Slave" : ChatColor.DARK_PURPLE + "Shadow Slave");
+            ws.setCustomNameVisible(true);
+            ws.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, ownerId.toString());
+            if (leader) { ws.getPersistentDataContainer().set(leaderKey, PersistentDataType.BYTE, (byte) 1); ownerToLeader.put(ownerId, ws.getUniqueId()); }
+            if (hpAttr != null && ws.getAttribute(hpAttr) != null) { ws.getAttribute(hpAttr).setBaseValue(50.0); ws.setHealth(50.0); }
+            if (atkAttr != null && ws.getAttribute(atkAttr) != null) ws.getAttribute(atkAttr).setBaseValue(50.0);
+            EntityEquipment eq = ws.getEquipment();
+            if (eq != null) {
+                eq.setHelmet(new ItemStack(Material.NETHERITE_HELMET)); eq.setChestplate(new ItemStack(Material.NETHERITE_CHESTPLATE));
+                eq.setLeggings(new ItemStack(Material.NETHERITE_LEGGINGS)); eq.setBoots(new ItemStack(Material.NETHERITE_BOOTS));
+                eq.setItemInMainHand(new ItemStack(Material.NETHERITE_SWORD));
+            }
+            ws.setTarget(target);
         }
-        leader.setTarget(target);
-        syncSlaves(ownerId, target);
+        owner.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 100, 0));
     }
 
-    private WitherSkeleton spawnSkeleton(World w, UUID ownerId, Location loc, boolean isLeader, Attribute maxAttr) {
-        WitherSkeleton ws = (WitherSkeleton) w.spawnEntity(loc, EntityType.WITHER_SKELETON);
-        ws.setCustomName(isLeader ? ChatColor.GOLD + "Leader Slave" : ChatColor.DARK_PURPLE + "Shadow Slave");
-        ws.setCustomNameVisible(true);
-        ws.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, ownerId.toString());
-        if (isLeader) ws.getPersistentDataContainer().set(leaderKey, PersistentDataType.BYTE, (byte) 1);
-        if (maxAttr != null) {
-            AttributeInstance hp = ws.getAttribute(maxAttr);
-            if (hp != null) { double v = isLeader ? 160.0 : 100.0; hp.setBaseValue(v); ws.setHealth(v); }
-        }
-        EntityEquipment eq = ws.getEquipment();
-        if (eq != null) {
-            eq.setHelmet(new ItemStack(Material.NETHERITE_HELMET)); eq.setChestplate(new ItemStack(Material.NETHERITE_CHESTPLATE));
-            eq.setLeggings(new ItemStack(Material.NETHERITE_LEGGINGS)); eq.setBoots(new ItemStack(Material.NETHERITE_BOOTS));
-            eq.setItemInMainHand(new ItemStack(Material.NETHERITE_SWORD));
-        }
-        return ws;
+    private void applyGod(World w, Player shooter, LivingEntity target, Location loc) {
+        PotionEffectType neg = NEGATIVE_EFFECTS.get(rnd.nextInt(NEGATIVE_EFFECTS.size()));
+        target.addPotionEffect(new PotionEffect(neg, 160, 1));
+        target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 50 * 20, 0));
+        target.damage(target.getHealth() * 0.5, shooter);
+        w.strikeLightning(loc);
+        shooter.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 160, 2));
+        shooter.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 160, 2));
     }
 
     private void syncSlaves(UUID ownerId, LivingEntity target) {
         String o = ownerId.toString();
-        for (World w : Bukkit.getWorlds()) {
-            for (WitherSkeleton ws : w.getEntitiesByClass(WitherSkeleton.class)) {
-                if (o.equals(ws.getPersistentDataContainer().get(ownerKey, PersistentDataType.STRING))
-                        && !ws.getUniqueId().equals(target.getUniqueId())) ws.setTarget(target);
-            }
-        }
-    }
-
-    private void tryBoom(World w, Player shooter, Arrow arrow, Location loc) {
-        if (arrow.getPersistentDataContainer().has(plugin.getAutoBowArrowKey(), PersistentDataType.BYTE)) return;
-        long now = System.currentTimeMillis();
-        UUID uid = shooter.getUniqueId();
-        long left = (boomCd.getOrDefault(uid, 0L) + SUPER_BOOM_CD) - now;
-        if (left > 0L) {
-            long sec = (left + 999L) / 1000L;
-            shooter.sendActionBar(ChatColor.YELLOW + "Super Boom CD: " + (sec / 60L) + "m " + (sec % 60L) + "s");
-            return;
-        }
-        boomCd.put(uid, now);
-        w.createExplosion(loc, 6.0f, false, true, shooter);
+        for (World w : Bukkit.getWorlds())
+            for (WitherSkeleton ws : w.getEntitiesByClass(WitherSkeleton.class))
+                if (o.equals(ws.getPersistentDataContainer().get(ownerKey, PersistentDataType.STRING))) ws.setTarget(target);
     }
 }
