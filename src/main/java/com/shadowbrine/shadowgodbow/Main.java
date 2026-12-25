@@ -1,32 +1,71 @@
 package com.shadowbrine.shadowgodbow;
 
-import org.bukkit.*;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.command.*;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.command.TabCompleter;
 import org.bukkit.enchantments.Enchantment;
-import org.bukkit.entity.*;
-import org.bukkit.event.*;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
-import org.bukkit.inventory.*;
+import org.bukkit.inventory.ItemFlag;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.potion.*;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 public class Main extends JavaPlugin implements Listener, TabCompleter {
 
-    public static final String TYPE_BOMBER = "bomber", TYPE_SHADOW = "shadow",
-            TYPE_GOD = "god", TYPE_ULTIMATE = "ultimate", TYPE_COSMIC = "cosmic";
-    public static final String MODE_BOMBER = "BOMBER", MODE_SHADOW = "SHADOW", MODE_GOD = "GOD";
-    public static final String COSMIC_UNIVERSAL = "UNIVERSAL", COSMIC_DOMAIN = "DOMAIN";
+    public static final String TYPE_BOMBER = "bomber";
+    public static final String TYPE_SHADOW = "shadow";
+    public static final String TYPE_GOD = "god";
+    public static final String TYPE_ULTIMATE = "ultimate";
+    public static final String TYPE_COSMIC = "cosmic";
+
+    public static final String MODE_BOMBER = "BOMBER";
+    public static final String MODE_SHADOW = "SHADOW";
+    public static final String MODE_GOD = "GOD";
+    public static final String COSMIC_UNIVERSAL = "UNIVERSAL";
+    public static final String COSMIC_DOMAIN = "DOMAIN";
+
     private static final int DOMAIN_RADIUS = 25;
 
     private static final class Domain {
-        final UUID ownerId; final World world; final Location center;
-        final Set<Long> shell = new HashSet<>(); final long expiresAt;
-        Domain(UUID o, World w, Location c, long e) { ownerId = o; world = w; center = c; expiresAt = e; }
+        final UUID ownerId;
+        final World world;
+        final Location center;
+        final Set<Long> shell = new HashSet<>();
+        final long expiresAt;
+
+        Domain(UUID o, World w, Location c, long e) {
+            ownerId = o;
+            world = w;
+            center = c;
+            expiresAt = e;
+        }
     }
 
     private NamespacedKey bowKey, ultModeKey, cosmicModeKey, autoKey;
@@ -43,7 +82,10 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         registerRecipes();
 
         PluginCommand cmd = getCommand("godbow");
-        if (cmd != null) { cmd.setExecutor(this); cmd.setTabCompleter(this); }
+        if (cmd != null) {
+            cmd.setExecutor(this);
+            cmd.setTabCompleter(this);
+        }
 
         slaveListener = new SlaveListener(this);
         autoBowListener = new AutoBowListener(this);
@@ -69,8 +111,8 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         Domain d = new Domain(owner.getUniqueId(), w, center.clone(), System.currentTimeMillis() + 18_000L);
         int cx = center.getBlockX(), cy = center.getBlockY(), cz = center.getBlockZ();
         int rOut = DOMAIN_RADIUS * DOMAIN_RADIUS, rIn = (DOMAIN_RADIUS - 1) * (DOMAIN_RADIUS - 1);
-        for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++)
-            for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++)
+        for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++) {
+            for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++) {
                 for (int dz = -DOMAIN_RADIUS; dz <= DOMAIN_RADIUS; dz++) {
                     int dist = dx * dx + dy * dy + dz * dz;
                     if (dist <= rOut && dist >= rIn) {
@@ -81,6 +123,8 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
                         }
                     }
                 }
+            }
+        }
         domains.add(d);
         ghostPass(owner, d);
         owner.sendActionBar(ChatColor.DARK_PURPLE + "COSMIC 50x50 DOMAIN ACTIVE!");
@@ -91,14 +135,20 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         Iterator<Domain> it = domains.iterator();
         while (it.hasNext()) {
             Domain d = it.next();
-            if (now >= d.expiresAt) { removeSphere(d); it.remove(); continue; }
+            if (now >= d.expiresAt) {
+                removeSphere(d);
+                it.remove();
+                continue;
+            }
             Player owner = Bukkit.getPlayer(d.ownerId);
             if (owner != null && owner.isOnline()) {
                 ghostPass(owner, d);
                 for (Entity e : d.world.getNearbyEntities(d.center, DOMAIN_RADIUS, DOMAIN_RADIUS, DOMAIN_RADIUS)) {
-                    if (e instanceof LivingEntity le && !le.getUniqueId().equals(owner.getUniqueId())
-                            && !slaveListener.isOwnedSlave(le, owner.getUniqueId())) {
+                    if (e instanceof LivingEntity le
+                            && !le.getUniqueId().equals(owner.getUniqueId())
+                            && (slaveListener == null || !slaveListener.isOwnedSlave(le, owner.getUniqueId()))) {
                         le.damage(9999.0, owner);
+                        le.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 140, 3));
                     }
                 }
             }
@@ -109,28 +159,61 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         if (!owner.getWorld().equals(d.world)) return;
         Location p = owner.getLocation();
         int px = p.getBlockX(), py = p.getBlockY(), pz = p.getBlockZ();
-        for (int dx = -3; dx <= 3; dx++) for (int dy = -2; dy <= 3; dy++) for (int dz = -3; dz <= 3; dz++) {
-            if (d.shell.contains(pack(px + dx, py + dy, pz + dz)))
-                owner.sendBlockChange(d.world.getBlockAt(px + dx, py + dy, pz + dz).getLocation(), Material.AIR.createBlockData());
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -2; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (d.shell.contains(pack(px + dx, py + dy, pz + dz))) {
+                        owner.sendBlockChange(
+                                d.world.getBlockAt(px + dx, py + dy, pz + dz).getLocation(),
+                                Material.AIR.createBlockData()
+                        );
+                    }
+                }
+            }
         }
     }
 
     private void removeSphere(Domain d) {
         int cx = d.center.getBlockX(), cy = d.center.getBlockY(), cz = d.center.getBlockZ();
-        for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++)
-            for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++)
-                for (int dz = -DOMAIN_RADIUS; dz <= DOMAIN_RADIUS; dz++)
+        for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++) {
+            for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++) {
+                for (int dz = -DOMAIN_RADIUS; dz <= DOMAIN_RADIUS; dz++) {
                     if (d.shell.contains(pack(cx + dx, cy + dy, cz + dz))) {
                         Block b = d.world.getBlockAt(cx + dx, cy + dy, cz + dz);
-                        if (b.getType() == Material.BLACK_CONCRETE) b.setType(Material.AIR, false);
+                        if (b.getType() == Material.BLACK_CONCRETE) {
+                            b.setType(Material.AIR, false);
+                        }
                     }
+                }
+            }
+        }
     }
 
-    public void cleanupDomains() { for (Domain d : domains) removeSphere(d); domains.clear(); }
-    public NamespacedKey getAutoKey() { return autoKey; }
-    public String getBowType(ItemStack i) { return (i == null || !i.hasItemMeta()) ? null : i.getItemMeta().getPersistentDataContainer().get(bowKey, PersistentDataType.STRING); }
-    public boolean isUltimate(ItemStack i) { return TYPE_ULTIMATE.equals(getBowType(i)); }
-    public boolean isCosmic(ItemStack i) { return TYPE_COSMIC.equals(getBowType(i)); }
+    public void cleanupDomains() {
+        for (Domain d : domains) removeSphere(d);
+        domains.clear();
+    }
+
+    public NamespacedKey getAutoKey() {
+        return autoKey;
+    }
+
+    public String getBowType(ItemStack i) {
+        if (i == null || !i.hasItemMeta()) return null;
+        return i.getItemMeta().getPersistentDataContainer().get(bowKey, PersistentDataType.STRING);
+    }
+
+    public boolean isUltimate(ItemStack i) {
+        return TYPE_ULTIMATE.equals(getBowType(i));
+    }
+
+    public boolean isCosmic(ItemStack i) {
+        return TYPE_COSMIC.equals(getBowType(i));
+    }
+
+    public boolean isCosmicBow(ItemStack i) {
+        return isCosmic(i);
+    }
 
     public String getUltMode(ItemStack i) {
         if (i == null || !i.hasItemMeta()) return MODE_BOMBER;
@@ -139,7 +222,11 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     }
 
     public void setUltMode(ItemStack i, String m) {
-        if (i != null && i.hasItemMeta()) { ItemMeta meta = i.getItemMeta(); meta.getPersistentDataContainer().set(ultModeKey, PersistentDataType.STRING, m); i.setItemMeta(meta); }
+        if (i != null && i.hasItemMeta()) {
+            ItemMeta meta = i.getItemMeta();
+            meta.getPersistentDataContainer().set(ultModeKey, PersistentDataType.STRING, m);
+            i.setItemMeta(meta);
+        }
     }
 
     public String getCosmicMode(ItemStack i) {
@@ -149,7 +236,11 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     }
 
     public void setCosmicMode(ItemStack i, String m) {
-        if (i != null && i.hasItemMeta()) { ItemMeta meta = i.getItemMeta(); meta.getPersistentDataContainer().set(cosmicModeKey, PersistentDataType.STRING, m); i.setItemMeta(meta); }
+        if (i != null && i.hasItemMeta()) {
+            ItemMeta meta = i.getItemMeta();
+            meta.getPersistentDataContainer().set(cosmicModeKey, PersistentDataType.STRING, m);
+            i.setItemMeta(meta);
+        }
     }
 
     public ItemStack createBow(String type) {
@@ -162,9 +253,15 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
             case TYPE_SHADOW -> meta.setDisplayName(ChatColor.DARK_PURPLE + "Shadow Bow");
             case TYPE_GOD -> meta.setDisplayName(ChatColor.GOLD + "God Bow");
             case TYPE_COSMIC -> meta.setDisplayName(ChatColor.DARK_GRAY + "Cosmic Bow");
-            default -> { norm = TYPE_ULTIMATE; meta.setDisplayName(ChatColor.LIGHT_PURPLE + "Ultimate God Bow"); }
+            default -> {
+                norm = TYPE_ULTIMATE;
+                meta.setDisplayName(ChatColor.LIGHT_PURPLE + "Ultimate God Bow");
+            }
         }
-        meta.setLore(List.of(ChatColor.GRAY + "Tier: " + ChatColor.WHITE + norm.toUpperCase(Locale.ROOT), ChatColor.YELLOW + "Sneak+Left: Switch Mode"));
+        meta.setLore(List.of(
+                ChatColor.GRAY + "Tier: " + ChatColor.WHITE + norm.toUpperCase(Locale.ROOT),
+                ChatColor.YELLOW + "Sneak+Left: Switch Mode"
+        ));
         meta.addEnchant(Enchantment.POWER, 5, true);
         meta.addEnchant(Enchantment.INFINITY, 1, true);
         meta.setUnbreakable(true);
@@ -198,15 +295,21 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         if (!(e.getDamager() instanceof Player p) || !(e.getEntity() instanceof LivingEntity t)) return;
         ItemStack hand = p.getInventory().getItemInMainHand();
         if (TYPE_ULTIMATE.equals(getBowType(hand)) && p.isSneaking() && hand.getType() == Material.BOW) {
-            // Keep bow one-shot only when explicitly toggled via Ultimate hit if desired
+            t.setHealth(0.0);
         }
     }
 
     @Override
     public boolean onCommand(CommandSender s, Command c, String l, String[] a) {
-        if (a.length < 1) { s.sendMessage(ChatColor.YELLOW + "Usage: /godbow <player> <bomber|shadow|god|ultimate|cosmic>"); return true; }
+        if (a.length < 1) {
+            s.sendMessage(ChatColor.YELLOW + "Usage: /godbow <player> <bomber|shadow|god|ultimate|cosmic>");
+            return true;
+        }
         Player target = Bukkit.getPlayerExact(a[0]);
-        if (target == null) { s.sendMessage(ChatColor.RED + "Player not found."); return true; }
+        if (target == null) {
+            s.sendMessage(ChatColor.RED + "Player not found.");
+            return true;
+        }
         String tier = a.length >= 2 ? a[1].toLowerCase(Locale.ROOT) : TYPE_ULTIMATE;
         target.getInventory().addItem(createBow(tier));
         s.sendMessage(ChatColor.GREEN + "Gave " + tier + " bow to " + target.getName());
