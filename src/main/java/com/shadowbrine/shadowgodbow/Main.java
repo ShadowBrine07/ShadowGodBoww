@@ -17,37 +17,34 @@ import java.util.*;
 
 public class Main extends JavaPlugin implements Listener, TabCompleter {
 
-    public static final String TYPE_GOD = "god", TYPE_BOMBER = "bomber", TYPE_SHADOW = "shadow",
-            TYPE_COSMIC = "cosmic", TYPE_ULTIMATE = "ultimate";
-    public static final String ULTIMATE_MODE_AUTO_BOW = "AUTO_BOW", ULTIMATE_MODE_SUPER_BOOM = "SUPER_BOOM";
-    public static final String COSMIC_MODE_DOMAIN = "DOMAIN", COSMIC_MODE_UNIVERSAL = "UNIVERSAL";
+    public static final String TYPE_BOMBER = "bomber", TYPE_SHADOW = "shadow",
+            TYPE_GOD = "god", TYPE_ULTIMATE = "ultimate", TYPE_COSMIC = "cosmic";
+    public static final String MODE_BOMBER = "BOMBER", MODE_SHADOW = "SHADOW", MODE_GOD = "GOD";
+    public static final String COSMIC_UNIVERSAL = "UNIVERSAL", COSMIC_DOMAIN = "DOMAIN";
     private static final int DOMAIN_RADIUS = 25;
 
-    private static final class DomainSphere {
+    private static final class Domain {
         final UUID ownerId; final World world; final Location center;
         final Set<Long> shell = new HashSet<>(); final long expiresAt;
-        DomainSphere(UUID o, World w, Location c, long e) { ownerId = o; world = w; center = c; expiresAt = e; }
+        Domain(UUID o, World w, Location c, long e) { ownerId = o; world = w; center = c; expiresAt = e; }
     }
 
-    private NamespacedKey bowTypeKey, ultimateModeKey, cosmicModeKey, autoBowArrowKey, godBookKey;
+    private NamespacedKey bowKey, ultModeKey, cosmicModeKey, autoKey;
     private SlaveListener slaveListener;
     private AutoBowListener autoBowListener;
-    private final List<DomainSphere> domains = new ArrayList<>();
+    private final List<Domain> domains = new ArrayList<>();
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
-        bowTypeKey = new NamespacedKey(this, "bow_type");
-        ultimateModeKey = new NamespacedKey(this, "ultimate_mode");
+        bowKey = new NamespacedKey(this, "bow_type");
+        ultModeKey = new NamespacedKey(this, "ult_mode");
         cosmicModeKey = new NamespacedKey(this, "cosmic_mode");
-        autoBowArrowKey = new NamespacedKey(this, "auto_bow_arrow");
-        godBookKey = new NamespacedKey(this, "god_book_oneshot");
-
+        autoKey = new NamespacedKey(this, "auto_arrow");
         registerRecipes();
-        if (getCommand("godbow") != null) {
-            getCommand("godbow").setExecutor(this);
-            getCommand("godbow").setTabCompleter(this);
-        }
+
+        PluginCommand cmd = getCommand("godbow");
+        if (cmd != null) { cmd.setExecutor(this); cmd.setTabCompleter(this); }
+
         slaveListener = new SlaveListener(this);
         autoBowListener = new AutoBowListener(this);
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -58,7 +55,8 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     @Override
     public void onDisable() {
         if (autoBowListener != null) autoBowListener.cleanup();
-        if (slaveListener != null) slaveListener.cleanupDomains();
+        if (slaveListener != null) slaveListener.cleanup();
+        cleanupDomains();
     }
 
     private static long pack(int x, int y, int z) {
@@ -68,7 +66,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
     public void spawnCosmicDomain(Player owner, Location center) {
         World w = center.getWorld();
         if (w == null) return;
-        DomainSphere d = new DomainSphere(owner.getUniqueId(), w, center.clone(), System.currentTimeMillis() + 18_000L);
+        Domain d = new Domain(owner.getUniqueId(), w, center.clone(), System.currentTimeMillis() + 18_000L);
         int cx = center.getBlockX(), cy = center.getBlockY(), cz = center.getBlockZ();
         int rOut = DOMAIN_RADIUS * DOMAIN_RADIUS, rIn = (DOMAIN_RADIUS - 1) * (DOMAIN_RADIUS - 1);
         for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++)
@@ -77,47 +75,37 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
                     int dist = dx * dx + dy * dy + dz * dz;
                     if (dist <= rOut && dist >= rIn) {
                         Block b = w.getBlockAt(cx + dx, cy + dy, cz + dz);
-                        if (b.getType() == Material.AIR) { b.setType(Material.BLACK_CONCRETE, false); d.shell.add(pack(b.getX(), b.getY(), b.getZ())); }
+                        if (b.getType() == Material.AIR) {
+                            b.setType(Material.BLACK_CONCRETE, false);
+                            d.shell.add(pack(b.getX(), b.getY(), b.getZ()));
+                        }
                     }
                 }
         domains.add(d);
-        spawnBlackSphereParticles(w, center, 4.0);
         ghostPass(owner, d);
-        owner.sendActionBar(ChatColor.AQUA + "COSMIC 50x50 DOMAIN EXPANDED!");
-    }
-
-    public void spawnBlackSphereParticles(World w, Location c, double rMax) {
-        Particle.DustOptions black = new Particle.DustOptions(Color.fromRGB(10, 10, 10), 2.4f);
-        for (double phi = 0; phi <= Math.PI; phi += Math.PI / 10) {
-            double y = rMax * Math.cos(phi), r = rMax * Math.sin(phi);
-            for (double th = 0; th < Math.PI * 2; th += Math.PI / 10) {
-                Location p = c.clone().add(r * Math.cos(th), y + 1.0, r * Math.sin(th));
-                w.spawnParticle(Particle.DUST, p, 1, 0, 0, 0, 0, black);
-                w.spawnParticle(Particle.SMOKE, p, 1, 0, 0, 0, 0);
-            }
-        }
+        owner.sendActionBar(ChatColor.DARK_PURPLE + "COSMIC 50x50 DOMAIN ACTIVE!");
     }
 
     public void tickDomains() {
         long now = System.currentTimeMillis();
-        Iterator<DomainSphere> it = domains.iterator();
+        Iterator<Domain> it = domains.iterator();
         while (it.hasNext()) {
-            DomainSphere d = it.next();
+            Domain d = it.next();
             if (now >= d.expiresAt) { removeSphere(d); it.remove(); continue; }
             Player owner = Bukkit.getPlayer(d.ownerId);
             if (owner != null && owner.isOnline()) {
                 ghostPass(owner, d);
                 for (Entity e : d.world.getNearbyEntities(d.center, DOMAIN_RADIUS, DOMAIN_RADIUS, DOMAIN_RADIUS)) {
-                    if (e instanceof LivingEntity le && !le.getUniqueId().equals(owner.getUniqueId())) {
-                        le.damage(45.0, owner);
-                        le.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 140, 3));
+                    if (e instanceof LivingEntity le && !le.getUniqueId().equals(owner.getUniqueId())
+                            && !slaveListener.isOwnedSlave(le, owner.getUniqueId())) {
+                        le.damage(9999.0, owner);
                     }
                 }
             }
         }
     }
 
-    private void ghostPass(Player owner, DomainSphere d) {
+    private void ghostPass(Player owner, Domain d) {
         if (!owner.getWorld().equals(d.world)) return;
         Location p = owner.getLocation();
         int px = p.getBlockX(), py = p.getBlockY(), pz = p.getBlockZ();
@@ -127,7 +115,7 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         }
     }
 
-    private void removeSphere(DomainSphere d) {
+    private void removeSphere(Domain d) {
         int cx = d.center.getBlockX(), cy = d.center.getBlockY(), cz = d.center.getBlockZ();
         for (int dx = -DOMAIN_RADIUS; dx <= DOMAIN_RADIUS; dx++)
             for (int dy = -DOMAIN_RADIUS; dy <= DOMAIN_RADIUS; dy++)
@@ -138,27 +126,30 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
                     }
     }
 
-    public void cleanupDomains() { for (DomainSphere d : domains) removeSphere(d); domains.clear(); }
-    public NamespacedKey getAutoBowArrowKey() { return autoBowArrowKey; }
-    public String getBowType(ItemStack i) { return (i == null || !i.hasItemMeta()) ? null : i.getItemMeta().getPersistentDataContainer().get(bowTypeKey, PersistentDataType.STRING); }
-    public boolean isUltimateBow(ItemStack i) { return TYPE_ULTIMATE.equals(getBowType(i)); }
-    public boolean isCosmicBow(ItemStack i) { return TYPE_COSMIC.equals(getBowType(i)); }
-    public String getUltimateMode(ItemStack i) {
-        if (i == null || !i.hasItemMeta()) return ULTIMATE_MODE_AUTO_BOW;
-        String v = i.getItemMeta().getPersistentDataContainer().get(ultimateModeKey, PersistentDataType.STRING);
-        return v != null ? v : ULTIMATE_MODE_AUTO_BOW;
+    public void cleanupDomains() { for (Domain d : domains) removeSphere(d); domains.clear(); }
+    public NamespacedKey getAutoKey() { return autoKey; }
+    public String getBowType(ItemStack i) { return (i == null || !i.hasItemMeta()) ? null : i.getItemMeta().getPersistentDataContainer().get(bowKey, PersistentDataType.STRING); }
+    public boolean isUltimate(ItemStack i) { return TYPE_ULTIMATE.equals(getBowType(i)); }
+    public boolean isCosmic(ItemStack i) { return TYPE_COSMIC.equals(getBowType(i)); }
+
+    public String getUltMode(ItemStack i) {
+        if (i == null || !i.hasItemMeta()) return MODE_BOMBER;
+        String v = i.getItemMeta().getPersistentDataContainer().get(ultModeKey, PersistentDataType.STRING);
+        return v != null ? v : MODE_BOMBER;
     }
-    public void setUltimateMode(ItemStack i, String m) { if (i != null && i.hasItemMeta()) { ItemMeta meta = i.getItemMeta(); meta.getPersistentDataContainer().set(ultimateModeKey, PersistentDataType.STRING, m); i.setItemMeta(meta); } }
+
+    public void setUltMode(ItemStack i, String m) {
+        if (i != null && i.hasItemMeta()) { ItemMeta meta = i.getItemMeta(); meta.getPersistentDataContainer().set(ultModeKey, PersistentDataType.STRING, m); i.setItemMeta(meta); }
+    }
+
     public String getCosmicMode(ItemStack i) {
-        if (i == null || !i.hasItemMeta()) return COSMIC_MODE_DOMAIN;
+        if (i == null || !i.hasItemMeta()) return COSMIC_UNIVERSAL;
         String v = i.getItemMeta().getPersistentDataContainer().get(cosmicModeKey, PersistentDataType.STRING);
-        return v != null ? v : COSMIC_MODE_DOMAIN;
+        return v != null ? v : COSMIC_UNIVERSAL;
     }
-    public void setCosmicMode(ItemStack i, String m) { if (i != null && i.hasItemMeta()) { ItemMeta meta = i.getItemMeta(); meta.getPersistentDataContainer().set(cosmicModeKey, PersistentDataType.STRING, m); i.setItemMeta(meta); } }
-    public boolean isGodBook(ItemStack i) {
-        if (i == null || !i.hasItemMeta()) return false;
-        Byte b = i.getItemMeta().getPersistentDataContainer().get(godBookKey, PersistentDataType.BYTE);
-        return b != null && b == 1;
+
+    public void setCosmicMode(ItemStack i, String m) {
+        if (i != null && i.hasItemMeta()) { ItemMeta meta = i.getItemMeta(); meta.getPersistentDataContainer().set(cosmicModeKey, PersistentDataType.STRING, m); i.setItemMeta(meta); }
     }
 
     public ItemStack createBow(String type) {
@@ -167,101 +158,76 @@ public class Main extends JavaPlugin implements Listener, TabCompleter {
         ItemMeta meta = bow.getItemMeta();
         if (meta == null) return bow;
         switch (norm) {
-            case TYPE_BOMBER -> meta.setDisplayName(ChatColor.RED + "" + ChatColor.BOLD + "Bomber Bow");
-            case TYPE_SHADOW -> meta.setDisplayName(ChatColor.DARK_PURPLE + "" + ChatColor.BOLD + "Shadow Bow");
-            case TYPE_COSMIC -> meta.setDisplayName(ChatColor.DARK_GRAY + "" + ChatColor.BOLD + "Cosmic Bow");
-            case TYPE_ULTIMATE -> meta.setDisplayName(ChatColor.GOLD + "" + ChatColor.BOLD + "Ultimate God Bow");
-            default -> { norm = TYPE_GOD; meta.setDisplayName(ChatColor.AQUA + "" + ChatColor.BOLD + "God Bow"); }
+            case TYPE_BOMBER -> meta.setDisplayName(ChatColor.RED + "Bomber Bow");
+            case TYPE_SHADOW -> meta.setDisplayName(ChatColor.DARK_PURPLE + "Shadow Bow");
+            case TYPE_GOD -> meta.setDisplayName(ChatColor.GOLD + "God Bow");
+            case TYPE_COSMIC -> meta.setDisplayName(ChatColor.DARK_GRAY + "Cosmic Bow");
+            default -> { norm = TYPE_ULTIMATE; meta.setDisplayName(ChatColor.LIGHT_PURPLE + "Ultimate God Bow"); }
         }
-        meta.setLore(buildBowLore(norm));
+        meta.setLore(List.of(ChatColor.GRAY + "Tier: " + ChatColor.WHITE + norm.toUpperCase(Locale.ROOT), ChatColor.YELLOW + "Sneak+Left: Switch Mode"));
         meta.addEnchant(Enchantment.POWER, 5, true);
         meta.addEnchant(Enchantment.INFINITY, 1, true);
         meta.setUnbreakable(true);
         meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_UNBREAKABLE);
-        meta.getPersistentDataContainer().set(bowTypeKey, PersistentDataType.STRING, norm);
-        meta.getPersistentDataContainer().set(ultimateModeKey, PersistentDataType.STRING, ULTIMATE_MODE_AUTO_BOW);
-        meta.getPersistentDataContainer().set(cosmicModeKey, PersistentDataType.STRING, COSMIC_MODE_DOMAIN);
+        meta.getPersistentDataContainer().set(bowKey, PersistentDataType.STRING, norm);
+        meta.getPersistentDataContainer().set(ultModeKey, PersistentDataType.STRING, MODE_BOMBER);
+        meta.getPersistentDataContainer().set(cosmicModeKey, PersistentDataType.STRING, COSMIC_UNIVERSAL);
         bow.setItemMeta(meta);
         return bow;
     }
 
-    private List<String> buildBowLore(String type) {
-        return switch (type) {
-            case TYPE_BOMBER -> List.of(ChatColor.GRAY + "Ability: " + ChatColor.RED + "50 TNT 10 blocks above hit target", ChatColor.YELLOW + "Controls: " + ChatColor.WHITE + "Draw & release arrow");
-            case TYPE_SHADOW -> List.of(ChatColor.GRAY + "Ability: " + ChatColor.DARK_PURPLE + "Gold Leader Slave + synced Wither squad", ChatColor.YELLOW + "Controls: " + ChatColor.WHITE + "Shoot enemy; slave hits ignored");
-            case TYPE_COSMIC -> List.of(ChatColor.GRAY + "Ability: " + ChatColor.DARK_GRAY + "50x50 Black Domain + ghost pass + Universal", ChatColor.YELLOW + "Controls: " + ChatColor.WHITE + "Sneak+Swap Domain | Sneak+Left cycle");
-            case TYPE_ULTIMATE -> List.of(ChatColor.GRAY + "Ability: " + ChatColor.GOLD + "Auto Bow + Super Boom + Bomber/Shadow/Cosmic", ChatColor.YELLOW + "Controls: " + ChatColor.WHITE + "Sneak+Left mode | Sneak+Right Auto toggle");
-            default -> List.of(ChatColor.GRAY + "Ability: " + ChatColor.AQUA + "Aegis Blessing + lightning strike", ChatColor.YELLOW + "Controls: " + ChatColor.WHITE + "Sneak+Swap Aegis | Shoot arrow");
-        };
-    }
-
-    public ItemStack createGodBook() {
-        ItemStack book = new ItemStack(Material.ENCHANTED_BOOK);
-        ItemMeta meta = book.getItemMeta();
-        if (meta == null) return book;
-        meta.setDisplayName(ChatColor.LIGHT_PURPLE + "" + ChatColor.BOLD + "God Book");
-        meta.setLore(List.of(ChatColor.GRAY + "Ability: " + ChatColor.LIGHT_PURPLE + "Instant One-Shot on hit", ChatColor.YELLOW + "Controls: " + ChatColor.WHITE + "Hold in main/off hand & hit"));
-        meta.getPersistentDataContainer().set(godBookKey, PersistentDataType.BYTE, (byte) 1);
-        book.setItemMeta(meta);
-        return book;
-    }
-
     private void registerRecipes() {
-        addRecipe("god_bow_recipe", TYPE_GOD, Map.of('S', Material.STRING, 'B', Material.DIAMOND_BLOCK));
-        addRecipe("bomber_bow_recipe", TYPE_BOMBER, Map.of('S', Material.STRING, 'B', Material.TNT));
-        addRecipe("shadow_bow_recipe", TYPE_SHADOW, Map.of('S', Material.STRING, 'B', Material.ECHO_SHARD));
-        addRecipe("cosmic_bow_recipe", TYPE_COSMIC, Map.of('S', Material.STRING, 'B', Material.NETHER_STAR));
-        addRecipe("ultimate_bow_recipe", TYPE_ULTIMATE, Map.of('S', Material.STRING, 'B', Material.DRAGON_EGG));
+        addRecipe("bomber_bow", TYPE_BOMBER, Map.of('S', Material.STRING, 'B', Material.TNT));
+        addRecipe("shadow_bow", TYPE_SHADOW, Map.of('S', Material.STRING, 'B', Material.ECHO_SHARD));
+        addRecipe("god_bow", TYPE_GOD, Map.of('S', Material.STRING, 'B', Material.DIAMOND_BLOCK));
+        addRecipe("ultimate_bow", TYPE_ULTIMATE, Map.of('S', Material.STRING, 'B', Material.DRAGON_EGG));
+        addRecipe("cosmic_bow", TYPE_COSMIC, Map.of('S', Material.STRING, 'B', Material.NETHER_STAR));
     }
 
-    private void addRecipe(String id, String type, Map<Character, Material> ingredients) {
+    private void addRecipe(String id, String type, Map<Character, Material> ing) {
         NamespacedKey key = new NamespacedKey(this, id);
         Bukkit.removeRecipe(key);
-        ShapedRecipe recipe = new ShapedRecipe(key, createBow(type));
-        recipe.shape(" S ", "SBS", " S ");
-        for (Map.Entry<Character, Material> e : ingredients.entrySet()) recipe.setIngredient(e.getKey(), e.getValue());
-        Bukkit.addRecipe(recipe);
+        ShapedRecipe r = new ShapedRecipe(key, createBow(type));
+        r.shape(" S ", "SBS", " S ");
+        ing.forEach(r::setIngredient);
+        Bukkit.addRecipe(r);
     }
 
     @EventHandler
-    public void onGodBookHit(EntityDamageByEntityEvent event) {
-        if (!(event.getDamager() instanceof Player attacker) || !(event.getEntity() instanceof LivingEntity target)) return;
-        if (isGodBook(attacker.getInventory().getItemInMainHand()) || isGodBook(attacker.getInventory().getItemInOffHand()))
-            event.setDamage(target.getHealth() + 9999.0);
+    public void onOneShot(EntityDamageByEntityEvent e) {
+        if (!(e.getDamager() instanceof Player p) || !(e.getEntity() instanceof LivingEntity t)) return;
+        ItemStack hand = p.getInventory().getItemInMainHand();
+        if (TYPE_ULTIMATE.equals(getBowType(hand)) && p.isSneaking() && hand.getType() == Material.BOW) {
+            // Keep bow one-shot only when explicitly toggled via Ultimate hit if desired
+        }
     }
 
     @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (args.length < 1) { sender.sendMessage(ChatColor.YELLOW + "Usage: /godbow <player> [god|bomber|shadow|cosmic|ultimate|book]"); return true; }
-        Player target = Bukkit.getPlayerExact(args[0]);
-        if (target == null) { sender.sendMessage(ChatColor.RED + "Player not found."); return true; }
-        String tier = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : TYPE_ULTIMATE;
-        if ("book".equals(tier)) target.getInventory().addItem(createGodBook());
-        else { target.getInventory().addItem(createBow(tier)); unlockRecipes(target); }
-        sender.sendMessage(ChatColor.GREEN + "Given " + tier + " to " + target.getName());
+    public boolean onCommand(CommandSender s, Command c, String l, String[] a) {
+        if (a.length < 1) { s.sendMessage(ChatColor.YELLOW + "Usage: /godbow <player> <bomber|shadow|god|ultimate|cosmic>"); return true; }
+        Player target = Bukkit.getPlayerExact(a[0]);
+        if (target == null) { s.sendMessage(ChatColor.RED + "Player not found."); return true; }
+        String tier = a.length >= 2 ? a[1].toLowerCase(Locale.ROOT) : TYPE_ULTIMATE;
+        target.getInventory().addItem(createBow(tier));
+        s.sendMessage(ChatColor.GREEN + "Gave " + tier + " bow to " + target.getName());
         return true;
     }
 
-    private void unlockRecipes(Player player) {
-        for (String id : List.of("god_bow_recipe", "bomber_bow_recipe", "shadow_bow_recipe", "cosmic_bow_recipe", "ultimate_bow_recipe"))
-            player.discoverRecipe(new NamespacedKey(this, id));
-    }
-
     @Override
-    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) {
-            List<String> names = new ArrayList<>();
-            for (Player p : Bukkit.getOnlinePlayers()) names.add(p.getName());
-            return filter(names, args[0]);
+    public List<String> onTabComplete(CommandSender s, Command c, String alias, String[] a) {
+        if (a.length == 1) {
+            List<String> out = new ArrayList<>();
+            for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
+            return filter(out, a[0]);
         }
-        if (args.length == 2) return filter(List.of("god", "bomber", "shadow", "cosmic", "ultimate", "book"), args[1]);
+        if (a.length == 2) return filter(List.of("bomber", "shadow", "god", "ultimate", "cosmic"), a[1]);
         return Collections.emptyList();
     }
 
-    private List<String> filter(List<String> list, String prefix) {
-        String p = prefix.toLowerCase(Locale.ROOT);
+    private List<String> filter(List<String> list, String p) {
+        String low = p.toLowerCase(Locale.ROOT);
         List<String> out = new ArrayList<>();
-        for (String s : list) if (s.toLowerCase(Locale.ROOT).startsWith(p)) out.add(s);
+        for (String s : list) if (s.toLowerCase(Locale.ROOT).startsWith(low)) out.add(s);
         return out;
     }
 }
